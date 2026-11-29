@@ -348,7 +348,14 @@ class RuFLEXModel(ABC):
             model = getattr(backend, self.plain_builder_name)(backend_config, sample_inputs=train_inputs)
             source = "plain_build_plus_finetuning"
 
-        trainer = backend.FuzzyTrainer(model, training_config.fine_tuning.to_backend(backend, training_config.task_type))
+        return self._fit_initialized(model, training_config, train_inputs, train_targets,
+                                     validation_inputs, validation_targets, source=source)
+
+    def _fit_initialized(self, model, training_config, train_inputs, train_targets,
+                         validation_inputs, validation_targets, *, source, generator=None, epoch_observer=None):
+        backend = import_ruanfis_backend()
+        config = training_config.fine_tuning.to_backend(backend, training_config.task_type)
+        trainer = backend.FuzzyTrainer(model, config, **({"generator": generator} if generator is not None else {}))
         epoch_zero_train = trainer.evaluate(train_inputs, train_targets)
         epoch_zero_validation = (
             trainer.evaluate(validation_inputs, validation_targets)
@@ -360,6 +367,7 @@ class RuFLEXModel(ABC):
             train_targets,
             validation_inputs=validation_inputs,
             validation_targets=validation_targets,
+            **({"epoch_observer": epoch_observer} if epoch_observer is not None else {}),
         )
         self.backend_model = model
         self.training_summary = TrainingSummary.from_backend_training_result(training_result, source=source).with_epoch_zero(

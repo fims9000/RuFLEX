@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 import numpy as np
 import pandas as pd
 import torch
+from ruflex._paths import replace_file
 from sklearn.linear_model import LinearRegression, LogisticRegression
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 from sklearn.ensemble import GradientBoostingClassifier, GradientBoostingRegressor, RandomForestClassifier, RandomForestRegressor
@@ -49,7 +50,7 @@ def _atomic_write_text(path: Path, text: str) -> None:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temp_path, path)
+        replace_file(temp_path, path)
     finally:
         temp_path.unlink(missing_ok=True)
 
@@ -743,14 +744,8 @@ def _normalization_dict(normalization: NormalizationArtifact) -> dict:
     return normalization.to_dict()
 
 
-def _persist_preprocessing_artifact(project_root: Path, contract, split) -> str:
-    """Persist the exact train-only transformation used by a TrainingRun.
-
-    The content-addressed object captures the fitted parameters and schemas
-    without persisting raw partition values.  Its SHA is the durable identity
-    carried by downstream analyses, explanations, and final-test evidence.
-    """
-    payload = {
+def _preprocessing_payload(contract, split) -> dict:
+    return {
         "format": "ruflex.preprocessing/v2",
         "dataset_fingerprint": contract.dataset_fingerprint,
         "dataset_artifact_sha256": contract.source_artifact_sha256,
@@ -772,6 +767,11 @@ def _persist_preprocessing_artifact(project_root: Path, contract, split) -> str:
         },
         "normalization": _normalization_dict(split.normalization),
     }
+
+
+def _persist_preprocessing_artifact(project_root: Path, contract, split) -> str:
+    """Persist the exact serialized train-only transformation."""
+    payload = _preprocessing_payload(contract, split)
     ref = ArtifactStore(project_root).ingest_bytes(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8"),
         metadata=ArtifactMetadata(

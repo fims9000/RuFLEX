@@ -140,6 +140,8 @@ class TrainingRun(BaseModel):
     confusion_matrix: ConfusionMatrix | None = None
     calibration: list[CalibrationBin] = Field(default_factory=list)
     model_artifact_sha256: str
+    initialization_artifact_sha256: str | None = None
+    initialization_state_sha256: str | None = None
     runtime_seconds: float = Field(default=0.0, ge=0.0)
     evaluation_split: Literal["validation"] = "validation"
     scientific_note: str = (

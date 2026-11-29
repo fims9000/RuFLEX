@@ -44,6 +44,7 @@ export type LineageNode = {
   target: "PROJECT" | "DATA" | "MODELS" | "STUDIES" | "ANALYSES" | "EVIDENCE";
   object_id: string | null;
   status: string | null;
+  bindings?: Record<string, string>;
 };
 export type LineageEdge = { source: string; target: string; relation: string };
 export type LineageGraph = { schema_version: number; nodes: LineageNode[]; edges: LineageEdge[]; scientific_note: string };
@@ -258,7 +259,168 @@ async function requestBlob(path: string): Promise<Blob> {
   return response.blob();
 }
 
+export type ExpertRule = {
+  rule_id?: string;
+  feature: string;
+  operator: ">" | ">=" | "<" | "<=";
+  threshold: number;
+  bound: "lower" | "upper";
+  value: number;
+};
+
+export type ExpertFineTuneConfig = {
+  learning_rate: number;
+  batch_size: number;
+  patience: number | null;
+};
+
+export type ExpertRevision = {
+  schema_version: 1 | 2 | 3;
+  kind?: "native_parameter_edit";
+  audit?: {request_id: string; producer: string; binding: NativeBinding; split_identity: string; payload_sha256: string;
+    edits: (NativeEdit & {raw_before: string; raw_after: string; after_bits: string})[]};
+  source_run_id: string;
+  source_model_sha256: string;
+  preprocessing_sha256: string;
+  split_identity: string;
+  revision_id: string;
+  parent_revision_id: string | null;
+  model_sha256: string;
+  rules: ExpertRule[];
+  fine_tuning_epochs: number | null;
+  fine_tuning_config?: ExpertFineTuneConfig | null;
+  fine_tuning_summary?: {epochs_ran: number; best_epoch: number; validation_loss: number;
+    learning_rate: number; batch_size: number | null; patience: number | null} | null;
+};
+
+export type ExpertForecast = {
+  prediction_id: string;
+  revision_id: string | null;
+  model_sha256: string;
+  inputs: Record<string, number>;
+  base_prediction: number;
+  final_prediction: number;
+  matched_rule_ids: string[];
+};
+
+export type ExpertInference = Omit<ExpertForecast, "prediction_id"> & {source_run_id: string};
+
+export type ExpertHistory = { revisions: ExpertRevision[]; predictions: ExpertForecast[] };
+export type ExpertBatch = {
+  batch_id: string; revision_id: string | null; kind: "csv" | "validation";
+  inputs: Record<string, number>[]; case_ids: string[];
+  base_predictions: number[]; final_predictions: number[]; matched_rule_ids: string[][];
+  base_metrics: Record<string, number> | null; final_metrics: Record<string, number> | null;
+};
+export type InitSettings = {split_contract_id: string; split_seed: number; training_seed: number;
+  normalization: "none" | "standard" | "minmax"; max_rules: number};
+export type InitCatalog = {binding: string; normalization: string; cells: (NativeEdit & {
+  feature: string; term: string; parameter: "center" | "width"; original_units: number | null;
+  raw: NativeScalar; effective: NativeScalar;
+})[]};
+export type InitDraft = {binding: string; edits: NativeEdit[]; settings: InitSettings};
+export type InitReceipt = {sha256:string; state_sha256:string; binding:string; identity:Record<string,unknown>};
+export type InitFitRequest = InitSettings & {request_id:string; initialization_artifact_sha256:string;
+  max_epochs:number; learning_rate:number; batch_size:number; patience:number | null; rigor_profile:string};
+const initializationPath = (session: string) => `/api/projects/${session}/training/initializations`;
+
+export type NativeScalar = {decimal: string; bits: string};
+export type NativeBinding = {source_run_id: string; revision_id: string | null; parent_model_sha256: string;
+  structure_sha256: string; preprocessing_sha256: string; bounds_sha256: string};
+export type NativeParameterTensor = {
+  key: string; dtype: "torch.float32"; shape: number[]; axes: {kind: string; labels: string[]}[];
+  coordinate_space: "model_inputs" | "hidden_concepts"; transform: "identity" | "sigmoid" | "softplus_min_spread";
+  values: {index: number[]; raw: NativeScalar; effective: NativeScalar}[];
+};
+export type NativeParameterSpec = {schema_version: 1; binding: NativeBinding; bounds: ExpertRule[];
+  normalization_mode: string; tensors: NativeParameterTensor[]};
+export type NativeEdit = {tensor_key: string; index: number[]; expected_before: string; value: string};
+export type NativeDraft = {binding: NativeBinding; edits: NativeEdit[]};
+export type NativePreview = {preview_only: true; binding: NativeBinding; bounds: ExpertRule[]; changed_count: number;
+  changes: (NativeEdit & {raw_before: NativeScalar; raw_after: NativeScalar; effective_before: NativeScalar;
+    effective_after: NativeScalar; changed: boolean})[]};
+export type NativeRules = {
+  schema_version: number; rules_sha256: string; structure_sha256?: string;
+  source_run_id: string; revision_id: string | null; model_sha256: string;
+  preprocessing_sha256: string; editable: false;
+  feature_columns: string[]; scope: string;
+  layers: {address: string; kind: string; block_name: string; stage_name: string | null;
+    variables: {name: string; terms: string[]; membership_kind: string;
+      parameters: Record<string, unknown>; effective_parameters: Record<string, unknown>;
+      parameter_metadata: Record<string, {dtype: string; shape: number[]}>}[];
+    rules: {rule_id: string; rule_index: number; rule_name: string; antecedent: string;
+      consequent: string; gate_probability: number; parameters: Record<string, unknown>;
+      parameter_metadata: Record<string, {dtype: string; shape: number[]}>}[];
+  }[];
+};
+
+export type ComparedExpertRevision = {
+  revision_id: string; model_sha256: string; preprocessing_sha256: string;
+  rules_sha256: string; structure_sha256: string; mandatory_bounds_sha256: string;
+};
+export type ExpertRevisionComparison = {
+  schema_version: 1; source_run_id: string;
+  baseline: ComparedExpertRevision; candidate: ComparedExpertRevision;
+  mandatory_bounds: {
+    added: (ExpertRule & {rule_id: string})[]; removed: (ExpertRule & {rule_id: string})[];
+    modified: {rule_id: string; before: ExpertRule & {rule_id: string}; after: ExpertRule & {rule_id: string}}[];
+  };
+  native_changes: {address: string; before: unknown; after: unknown;
+    metadata: {dtype: string; shape: number[]}}[];
+  scope: string;
+};
+
+function expertPath(session: string, run: string) {
+  return `/api/projects/${session}/training/${run}/expert-rules`;
+}
+
 export const studioApi = {
+  commitNativeParameters: (session: string, run: string, draft: NativeDraft, request_id: string) =>
+    request<ExpertRevision>(`${expertPath(session, run)}/native-parameters/commit`, {...draft, request_id}),
+  nativeParameterSpec: (session: string, run: string, revision_id: string | null) =>
+    request<NativeParameterSpec>(`${expertPath(session, run)}/native-parameters/spec`, {revision_id}),
+  previewNativeParameters: (session: string, run: string, draft: NativeDraft) =>
+    request<NativePreview>(`${expertPath(session, run)}/native-parameters/preview`, draft),
+  compareExpertRevisions: (session: string, run: string, baseline: string, candidate: string) =>
+    request<ExpertRevisionComparison>(`${expertPath(session, run)}/compare?baseline_id=${encodeURIComponent(baseline)}&candidate_id=${encodeURIComponent(candidate)}`),
+  nativeExpertChanges: (session: string, run: string, revision: string) =>
+    request<{source_run_id: string; revision_id: string; parent_revision_id: string | null;
+      parent_model_sha256: string; model_sha256: string;
+      changes: {address: string; before: unknown; after: unknown}[]}>(
+        `${expertPath(session, run)}/native-parameter-changes/${encodeURIComponent(revision)}`),
+  nativeExpertRules: (session: string, run: string, revision: string | null) =>
+    request<NativeRules>(`${expertPath(session, run)}/native-rules${revision ? `?revision_id=${encodeURIComponent(revision)}` : ""}`),
+  nativeExpertRulesSnapshot: async (session: string, run: string, revision: string | null) => {
+    // Keep the server's JSON, not JSON.stringify of the browser's numeric representation.
+    const json = await requestText(`${expertPath(session, run)}/native-rules${revision ? `?revision_id=${encodeURIComponent(revision)}` : ""}`);
+    return {rules: JSON.parse(json) as NativeRules, json};
+  },
+  downloadExpertPackage: (session: string, run: string, revision: string) =>
+    requestBlob(`${expertPath(session, run)}/packages/${revision}`),
+  verifyExpertPackage: (session: string, zip_base64: string) =>
+    request<{valid: boolean; sha256: string; scope: string}>(`/api/projects/${session}/expert-rules/verify-package`, {zip_base64}),
+  expertBatches: (session: string, run: string) => request<ExpertBatch[]>(`${expertPath(session, run)}/batches`),
+  predictExpertCSV: (session: string, run: string, revision_id: string | null, csv_text: string, request_id: string) =>
+    request<ExpertBatch>(`${expertPath(session, run)}/batches`, {revision_id, csv_text, request_id}),
+  evaluateExpertValidation: (session: string, run: string, revision_id: string, request_id: string) =>
+    request<ExpertBatch>(`${expertPath(session, run)}/validation`, {revision_id, request_id}),
+  downloadExpertCSV: (session: string, run: string, batch: string) =>
+    requestBlob(`${expertPath(session, run)}/batches/${batch}/csv`),
+  startExpertJob: (session: string, run: string, revision_id: string | null, epochs: number, request_id: string, config?: ExpertFineTuneConfig) =>
+    request<ProductJob>(`${expertPath(session, run)}/jobs`, {revision_id, epochs, request_id, config}),
+  expertJob: (session: string, run: string, job: string) => request<ProductJob>(`${expertPath(session, run)}/jobs/${job}`),
+  controlExpertJob: (session: string, run: string, job: string, action: "cancel" | "resume") =>
+    request<ProductJob>(`${expertPath(session, run)}/jobs/${job}/${action}`, {}),
+  expertHistory: (session: string, run: string) => request<ExpertHistory>(expertPath(session, run)),
+  saveExpertRules: (session: string, run: string, rules: ExpertRule[], parent_revision_id: string | null, request_id?: string) =>
+    request<ExpertRevision>(expertPath(session, run), { rules, parent_revision_id, request_id }),
+  inferExpertModel: (session: string, run: string, inputs: Record<string, number>, revision_id: string | null) =>
+    request<ExpertInference>(`${expertPath(session, run)}/inference`, {inputs, revision_id}),
+  predictWithExpertRules: (session: string, run: string, inputs: Record<string, number>, revision_id: string | null, request_id?: string) =>
+    request<ExpertForecast>(`${expertPath(session, run)}/predict`, { inputs, revision_id, request_id }),
+  fineTuneExpertModel: (session: string, run: string, revision_id: string | null, epochs: number, request_id?: string, config?: ExpertFineTuneConfig) =>
+    request<ExpertRevision>(`${expertPath(session, run)}/fine-tune`, { revision_id, epochs, request_id, config }),
+
   health: () => request<{ status: string }>("/api/health"),
   getModelCatalog: () => request<ModelCatalogEntry[]>("/api/model-catalog"),
   getModels: () => request<ModelCapabilityContract[]>("/api/models"),
@@ -463,6 +625,14 @@ export const studioApi = {
       y_variable: yVariable,
       fixed_inputs: fixedInputs,
     }),
+  initializationCatalog: (session:string, settings:InitSettings) => request<InitCatalog>(initializationPath(session)+"/catalog",settings),
+  initializationPreview: (session:string, draft:InitDraft) => request<{changes:NativePreview["changes"];changed_count:number}>(initializationPath(session)+"/preview",draft),
+  saveInitialization: (session:string, draft:InitDraft) => request<InitReceipt>(initializationPath(session)+"/commit",draft),
+  savedInitializations: (session:string, settings:InitSettings) => request<InitReceipt[]>(initializationPath(session)+"/saved",settings),
+  initializationReceipt: (session:string, sha:string) => request<InitReceipt>(initializationPath(session)+"/artifacts/"+encodeURIComponent(sha)),
+  startInitializedFit: (session:string, config:InitFitRequest) => request<ProductJob>(initializationPath(session)+"/fit",config),
+  initializedJob: (session:string, job:string) => request<ProductJob>(initializationPath(session)+"/jobs/"+encodeURIComponent(job)),
+  cancelInitializedFit: (session:string, job:string) => request<ProductJob>(initializationPath(session)+"/jobs/"+encodeURIComponent(job)+"/cancel",{}),
   runTraining: (
     sessionId: string,
     config: {
@@ -820,7 +990,17 @@ export type StudyJob = {
   recovery_note: string | null;
 };
 
+export type ExpertTrainingProgress = {
+  requested_epochs: number;
+  effective_config: ExpertFineTuneConfig;
+  completed_epochs: number;
+  best_epoch: number;
+  history: {epoch: number; train_loss: number; validation_loss: number; best_epoch: number}[];
+  summary: NonNullable<ExpertRevision["fine_tuning_summary"]> | null;
+};
+
 export type ProductJob = {
+  expert_training_progress?: ExpertTrainingProgress | null;
   schema_version: number;
   job_id: string;
   kind: string;
@@ -1292,6 +1472,8 @@ export type TrainingRun = {
   } | null;
   normalization: Record<string, unknown>;
   preprocessing_artifact_sha256: string | null;
+  initialization_artifact_sha256?: string | null;
+  initialization_state_sha256?: string | null;
   transform_pipeline_id?: string | null;
   leakage_audit_id?: string | null;
   training_summary: {

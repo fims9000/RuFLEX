@@ -1,16 +1,20 @@
 import { existsSync, readdirSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "@playwright/test";
 
 const frontendRoot = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(frontendRoot, "..");
 const pythonCandidates = [
-  process.env.RUFLEX_PYTHON,
+  resolve(repoRoot, ".venv/Scripts/python.exe"),
   resolve(repoRoot, ".venv/bin/python"),
+  resolve(repoRoot, "../venv/Scripts/python.exe"),
   resolve(repoRoot, "../venv/bin/python"),
 ].filter((candidate): candidate is string => Boolean(candidate));
-const python = pythonCandidates.find((candidate) => existsSync(candidate)) ?? "python3";
+const defaultPython = process.platform === "win32" ? "python" : "python3";
+const python = process.env.RUFLEX_PYTHON || pythonCandidates.find((candidate) => existsSync(candidate)) || defaultPython;
+// Workbook fixtures must use the same interpreter as the API on every platform.
+process.env.RUFLEX_PYTHON = python;
 const testUiLanguage = process.env.VITE_RUFLEX_UI_LANG ?? "en";
 
 // Keep the Playwright-managed browser revision next to the worktree unless the
@@ -26,7 +30,9 @@ function localChromiumExecutable(): string | undefined {
     .sort()
     .at(-1);
   if (!chromiumDirectory) return undefined;
-  const executable = join(browserRoot, chromiumDirectory, "chrome-linux64", "chrome");
+  const executable = process.platform === "win32"
+    ? join(browserRoot, chromiumDirectory, "chrome-win64", "chrome.exe")
+    : join(browserRoot, chromiumDirectory, "chrome-linux64", "chrome");
   return existsSync(executable) ? executable : undefined;
 }
 
@@ -53,12 +59,18 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `cd .. && PYTHONPATH=src ${python} -m uvicorn ruflex.api.main:app --host 127.0.0.1 --port 8010`,
+      command: `"${python}" -m uvicorn ruflex.api.main:app --host 127.0.0.1 --port 8010`,
+      cwd: repoRoot,
+      env: {
+        PYTHONPATH: [resolve(repoRoot, "src"), process.env.PYTHONPATH].filter(Boolean).join(delimiter),
+      },
       url: "http://127.0.0.1:8010/api/health",
       reuseExistingServer: false,
     },
     {
-      command: `VITE_RUFLEX_UI_LANG=${testUiLanguage} VITE_RUFLEX_API_URL=http://127.0.0.1:8010 npm run dev -- --host 127.0.0.1 --port 5174`,
+      command: `"${process.execPath}" "${resolve(frontendRoot, "node_modules/vite/bin/vite.js")}" --host 127.0.0.1 --port 5174 --strictPort`,
+      cwd: frontendRoot,
+      env: { VITE_RUFLEX_UI_LANG: testUiLanguage, VITE_RUFLEX_API_URL: "http://127.0.0.1:8010" },
       url: "http://127.0.0.1:5174",
       reuseExistingServer: false,
     },

@@ -849,6 +849,50 @@ input:focus-visible,
   border-radius: 6px;
   background: var(--rf-bg-surface);
 }
+/* Keep the editable controls within their FIS column even with both shell panels open. */
+.fis-workspace .designer-grid,
+.fis-workspace .designer-grid > *,
+.fis-workspace .designer-grid :is(label, .g-text-input, .mf-editor-grid) {
+  min-width: 0;
+}
+@media (min-width: 1261px) {
+  .fis-workspace .designer-grid {
+    grid-template-columns: 190px minmax(0, 1fr) clamp(175px, 24%, 260px);
+  }
+}
+.fis-workspace :is(.variable-list, .fis-main, .fis-run-panel) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.fis-workspace .form-actions {
+  flex-wrap: wrap;
+}
+.fis-workspace .designer-grid :is(input:not([type="checkbox"]), select, .g-text-input) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.fis-workspace .designer-grid button {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+}
+.fis-workspace .designer-grid .g-button__text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.fis-workspace .output-range-fields,
+.fis-workspace .output-term-summary > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.fis-workspace .output-term-summary > div > :is(.g-text-input, select) {
+  grid-column: 1 / -1;
+}
+.fis-workspace :is(.variable-fields, .mf-editor.rich) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr));
+}
 .variable-list h3 {
   margin: 0 0 4px;
 }

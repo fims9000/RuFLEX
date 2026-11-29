@@ -7,6 +7,8 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ruflex._paths import display_path
+
 
 PROJECT_SCHEMA_VERSION = 1
 ROOT_FORMAT_VERSION = 1
@@ -100,7 +102,7 @@ class Project(BaseModel):
             project_id=self.id,
             name=self.manifest.name,
             description=self.manifest.description,
-            root=self.root,
+            root=display_path(self.root),
             schema_version=self.manifest.schema_version,
             read_only=self.read_only,
             modified_at=self.manifest.modified_at,

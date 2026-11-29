@@ -1455,6 +1455,14 @@ def inspect_project_integrity(root: Path) -> ProjectIntegrityReport:
         except Exception as error:
             legacy_unbound = run.schema_version < 3 and not any((run.adapter_key, run.adapter_version, run.adapter_provider, run.adapter_kind))
             issues.append(ProjectIntegrityIssue(code="ADAPTER_IDENTITY", status="WARN" if legacy_unbound else "FAIL", path=run_path, detail=f"Legacy run remains inspectable but has no available adapter mapping: {error}" if legacy_unbound else f"Persisted adapter identity is invalid or unavailable: {error}"))
+        if run.initialization_artifact_sha256 or run.initialization_state_sha256:
+            try:
+                from ruflex.application.native_initialization import verify_run_initialization
+                verify_run_initialization(base, project.id, run)
+                checked += 1
+            except (OSError, ValueError, RuntimeError) as error:
+                issues.append(ProjectIntegrityIssue(code="NATIVE_INITIALIZATION_PROVENANCE_MISMATCH", status="FAIL",
+                    path=run_path, detail=str(error)))
         verification = store.verify(ArtifactRef(sha256=run.model_artifact_sha256)); checked += 1
         if not verification.valid:
             issues.append(ProjectIntegrityIssue(code="MODEL_ARTIFACT_INVALID", status="FAIL", path=f"runs/{run.run_id}.json", detail=verification.message))
@@ -2240,6 +2248,13 @@ def inspect_project_integrity(root: Path) -> ProjectIntegrityReport:
                         issues.append(ProjectIntegrityIssue(code="JOB_BACKEND_RUNTIME_PROVIDER_MISMATCH", status="FAIL", path=relative_path, detail="Job backend provider does not match the active frozen descriptor."))
                 except Exception:
                     issues.append(ProjectIntegrityIssue(code="JOB_BACKEND_RUNTIME_UNAVAILABLE", status="WARN", path=relative_path, detail="Persisted execution backend is unavailable locally; job remains inspectable."))
+            if job.kind == "expert_fine_tune":
+                try:
+                    from ruflex.application.expert_jobs import get_expert_job
+                    get_expert_job(base, UUID(job.request["run_id"]), job.job_id)
+                except (KeyError, TypeError, ValueError, OSError, RuntimeError) as error:
+                    issues.append(ProjectIntegrityIssue(code="EXPERT_JOB_PROVENANCE_MISMATCH", status="FAIL",
+                        path=relative_path, detail=str(error)))
             if job.status.value != "succeeded" or job.kind not in {"explanation_generation", "explanation_check", "assurance_case", "verification_bundle_export"}:
                 continue
             try:
@@ -2274,5 +2289,33 @@ def inspect_project_integrity(root: Path) -> ProjectIntegrityReport:
     )
     issues.extend(auxiliary_pointer_issues)
     checked += auxiliary_pointer_checks
+    expert_root = base / "analyses" / "strict-expert-rules"
+    if expert_root.exists():
+        from ruflex.application.strict_expert_rules import expert_history
+
+        try:
+            if not expert_root.is_dir() or expert_root.is_symlink():
+                raise ValueError("Expert evidence path is not a regular directory.")
+            for directory in sorted(expert_root.iterdir()):
+                checked += 1
+                try:
+                    if not directory.is_dir() or directory.is_symlink():
+                        raise ValueError("Expert run evidence must be a regular directory.")
+                    history = expert_history(base, UUID(directory.name))
+                    checked += len(history["revisions"]) + len(history["predictions"])
+                    from ruflex.application.expert_batches import load_expert_batch
+                    for batch_path in (directory / 'batches').glob('*.json'):
+                        load_expert_batch(base, UUID(directory.name), UUID(batch_path.stem))
+                        checked += 1
+                except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
+                    issues.append(ProjectIntegrityIssue(
+                        code="STRICT_EXPERT_EVIDENCE_INVALID", status="FAIL",
+                        path=str(directory.relative_to(base)), detail=str(error),
+                    ))
+        except (OSError, ValueError) as error:
+            issues.append(ProjectIntegrityIssue(
+                code="STRICT_EXPERT_EVIDENCE_INVALID", status="FAIL",
+                path="analyses/strict-expert-rules", detail=str(error),
+            ))
     status = "FAIL" if any(issue.status == "FAIL" for issue in issues) else "WARN" if any(issue.status == "WARN" for issue in issues) else "PASS"
     return ProjectIntegrityReport(project_id=project.id, status=status, checked_objects=checked, issues=issues)

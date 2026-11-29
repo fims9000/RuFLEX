@@ -1066,6 +1066,15 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
     generalization?.contract.contract_id,
     generalization?.contract.frozen_at,
   ]);
+  useEffect(() => {
+    const refresh = (event: Event) => {
+      if ((event as CustomEvent<{session_id: string}>).detail?.session_id === project?.session_id) {
+        setLineageReload(current => current + 1);
+      }
+    };
+    window.addEventListener("ruflex:expert-evidence-updated", refresh);
+    return () => window.removeEventListener("ruflex:expert-evidence-updated", refresh);
+  }, [project?.session_id]);
   async function openLineageNode(node: LineageNode) {
     if (!project) return;
     const requestId = ++lineageOpenRequestRef.current;
@@ -1091,7 +1100,24 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
     setLineageObjectError(null);
     setLineageRetryNode(null);
     try {
-      if (node.kind === "training_run" && objectId) {
+      if (["expert_revision", "expert_model_artifact", "expert_batch"].includes(node.kind)) {
+        const runId = node.bindings?.run_id;
+        if (!runId) throw new Error("Не найдена привязка экспертного объекта к запуску.");
+        const history = await studioApi.expertHistory(sessionId, runId);
+        const revision = node.bindings?.revision_id || null;
+        const savedRevision = history.revisions.find(item => item.revision_id === revision);
+        if ((revision && !savedRevision) || (node.kind === "expert_revision" && (!revision || objectId !== revision))
+            || (node.kind === "expert_model_artifact" && (!savedRevision || objectId !== savedRevision.model_sha256))) {
+          throw new Error("Экспертная версия или артефакт не соответствует выбранному объекту.");
+        }
+        if (node.kind === "expert_batch") {
+          const batches = await studioApi.expertBatches(sessionId, runId);
+          if (objectId !== node.bindings?.batch_id || !batches.some(item => item.batch_id === node.bindings?.batch_id && item.revision_id === revision)) throw new Error("Связь пакета с экспертной версией повреждена.");
+        }
+        if (!await bindSavedRun(runId) || !isCurrent()) return;
+        sessionStorage.setItem(`ruflex.expert.open:${project.project_id}:${runId}`,
+          JSON.stringify({revision_id: revision, batch_id: node.bindings?.batch_id ?? null}));
+      } else if (node.kind === "training_run" && objectId) {
         const value = await studioApi.getTrainingRun(sessionId, objectId);
         if (!commit(setTrainingRun, value)) return;
       } else if (node.kind === "fis" && objectId) {
@@ -2535,6 +2561,7 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
         </>
       ) : active === "STUDIES" ? (
         <ExperimentWorkspace
+          key={project.session_id}
           project={project}
           dataset={datasetState}
           datasetHydrationStatus={datasetStateStatus}

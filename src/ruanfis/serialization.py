@@ -154,7 +154,7 @@ def serialize_model_config(model: DeepFuzzyFeatureModel) -> dict[str, Any]:
     }
 
 
-def deserialize_model_config(config: dict[str, Any]) -> DeepFuzzyFeatureModel:
+def deserialize_model_config(config: dict[str, Any], *, generator: torch.Generator | None = None) -> DeepFuzzyFeatureModel:
     stages = []
     for stage_config in config["stages"]:
         blocks = []
@@ -165,6 +165,7 @@ def deserialize_model_config(config: dict[str, Any]) -> DeepFuzzyFeatureModel:
                 rule_base=_deserialize_rule_base(block_config["rule_base"]),
                 n_concepts=block_config["n_concepts"],
                 concept_names=block_config.get("concept_names"),
+                generator=generator,
             )
             blocks.append(
                 ConnectedFuzzyBlock(
@@ -181,6 +182,7 @@ def deserialize_model_config(config: dict[str, Any]) -> DeepFuzzyFeatureModel:
         rule_base=_deserialize_rule_base(decision_config["rule_base"]),
         output_dim=decision_config["output_dim"],
         output_names=decision_config.get("output_names"),
+        generator=generator,
     )
     return DeepFuzzyFeatureModel(
         stages=stages,

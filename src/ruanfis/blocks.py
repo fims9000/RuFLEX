@@ -111,6 +111,7 @@ class TransparentFuzzyBlock(BaseFuzzyRuleLayer):
         n_concepts: int,
         concept_names: Sequence[str] | None = None,
         epsilon: float = 1e-8,
+        *, generator: torch.Generator | None = None,
     ) -> None:
         super().__init__(name=name, variables=variables, rule_base=rule_base, epsilon=epsilon)
         if n_concepts <= 0:
@@ -122,7 +123,7 @@ class TransparentFuzzyBlock(BaseFuzzyRuleLayer):
             f"{name}_concept_{index}" for index in range(self.n_concepts)
         )
         self.raw_consequents = nn.Parameter(torch.zeros(self.n_rules, self.n_concepts))
-        nn.init.normal_(self.raw_consequents, mean=0.0, std=0.15)
+        nn.init.normal_(self.raw_consequents, mean=0.0, std=0.15, generator=generator)
 
     @property
     def output_dim(self) -> int:
@@ -180,6 +181,7 @@ class SugenoDecisionLayer(BaseFuzzyRuleLayer):
         output_dim: int,
         output_names: Sequence[str] | None = None,
         epsilon: float = 1e-8,
+        *, generator: torch.Generator | None = None,
     ) -> None:
         super().__init__(name=name, variables=variables, rule_base=rule_base, epsilon=epsilon)
         if output_dim <= 0:
@@ -192,7 +194,7 @@ class SugenoDecisionLayer(BaseFuzzyRuleLayer):
         )
         self.rule_bias = nn.Parameter(torch.zeros(self.n_rules, self._output_dim))
         self.rule_weights = nn.Parameter(torch.empty(self.n_rules, self.input_dim, self._output_dim))
-        nn.init.xavier_uniform_(self.rule_weights)
+        nn.init.xavier_uniform_(self.rule_weights, generator=generator)
 
     @property
     def output_dim(self) -> int:

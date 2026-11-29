@@ -6,6 +6,7 @@ import os
 import base64
 import zipfile
 import hashlib
+from math import isfinite
 import numpy as np
 import pandas as pd
 import yaml
@@ -15,7 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 from pydantic import ValidationError
 
 from uuid import UUID
@@ -44,6 +45,10 @@ from ruflex.domain.exhaustive import ExhaustiveLabResult
 from ruflex.domain.assurance import AssuranceCase
 from ruflex.domain.verification import VerificationBundle, VerificationBundleValidation
 from ruflex.domain.expert_correction import ExpertCorrectionResult, ExpertCorrectionRevision
+from ruflex.domain.strict_expert_rules import ExpertBound, ExpertFineTuneConfig, ExpertModelRevision, ExpertPrediction
+from ruflex.domain.native_initialization import InitializationSettings, InitializationDraft, InitializedFit
+from ruflex.domain.native_parameters import NativeSelection, NativePreviewRequest, NativeCommitRequest
+from ruflex.domain.expert_comparison import ExpertRevisionComparison
 from ruflex.domain.fis import FISEvaluation, FISSpec, ResponseSurface
 from ruflex.application.workspace_sessions import WorkspaceSession, WorkspaceSessionError, WorkspaceSessionService
 from ruflex.domain.project import ProjectIntegrityReport, ProjectSummary
@@ -497,10 +502,12 @@ async def product_http_exception_handler(_: Request, error: HTTPException) -> JS
 
 @app.exception_handler(RequestValidationError)
 async def product_request_validation_handler(_: Request, error: RequestValidationError) -> JSONResponse:
-    return JSONResponse(
-        status_code=422,
-        content={"code": "REQUEST_INVALID", "detail": jsonable_encoder(error.errors(), custom_encoder={Exception: str})},
-    )
+    # Validation errors can echo non-finite input (e.g. JSON 1e999). Keep
+    # diagnostics JSON-safe without accepting or changing the request value.
+    detail = jsonable_encoder(error.errors(), custom_encoder={
+        Exception: str, float: lambda value: value if isfinite(value) else str(value),
+    })
+    return JSONResponse(status_code=422, content={"code": "REQUEST_INVALID", "detail": detail})
 
 
 def _project_error(error: ProjectError) -> HTTPException:
@@ -1129,6 +1136,437 @@ def diagnose_project_fis(request: SaveFISRequest) -> list[dict[str, object]]:
         raise _project_error(error) from error
     except (FISError, ValueError, OSError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+class ExpertBoundRequest(BaseModel):
+    request_id: UUID | None = None
+    rules: tuple[ExpertBound, ...] = Field(min_length=1, max_length=100)
+    parent_revision_id: UUID | None = None
+
+
+class ExpertPredictionRequest(BaseModel):
+    request_id: UUID | None = None
+    revision_id: UUID | None = None
+    inputs: dict[str, FiniteFloat]
+
+
+class ExpertInferenceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision_id: UUID | None
+    inputs: dict[str, FiniteFloat]
+
+
+class ExpertInferenceResponse(BaseModel):
+    source_run_id: UUID
+    revision_id: UUID | None
+    model_sha256: str
+    inputs: dict[str, FiniteFloat]
+    base_prediction: FiniteFloat
+    final_prediction: FiniteFloat
+    matched_rule_ids: tuple[UUID, ...]
+
+
+class ExpertFineTuneRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    request_id: UUID | None = None
+    revision_id: UUID | None
+    epochs: int = Field(strict=True, ge=1, le=100)
+    config: ExpertFineTuneConfig | None = None
+
+
+class ExpertHistoryResponse(BaseModel):
+    revisions: list[ExpertModelRevision]
+    predictions: list[ExpertPrediction]
+
+
+class ExpertCSVRequest(BaseModel):
+    request_id: UUID | None = None
+    revision_id: UUID | None = None
+    csv_text: str = Field(max_length=2 * 1024 * 1024)
+
+
+class ExpertValidationRequest(BaseModel):
+    request_id: UUID | None = None
+    revision_id: UUID
+
+
+class ExpertPackageRequest(BaseModel):
+    zip_base64: str = Field(max_length=28 * 1024 * 1024)
+
+
+def _expert_project(session_id: UUID, *, writable: bool = True) -> Path:
+    session = service.get(session_id)
+    if writable and session.project.read_only:
+        raise ProjectReadOnlyError("A writable project is required to save expert evidence.")
+    return session.project.root
+
+
+def _expert_error(error: Exception) -> HTTPException:
+    from ruflex.application.expert_requests import ExpertRequestConflict
+    if isinstance(error, ExpertRequestConflict):
+        return HTTPException(status_code=409, detail=str(error))
+    if isinstance(error, ProjectError):
+        return _project_error(error)
+    if isinstance(error, FileNotFoundError):
+        return HTTPException(status_code=404, detail="The expert revision or source run was not found.")
+    return HTTPException(status_code=422, detail=str(error))
+
+
+@app.get("/api/projects/{session_id}/training/{run_id}/expert-rules", response_model=ExpertHistoryResponse)
+def load_expert_rules(session_id: UUID, run_id: UUID) -> ExpertHistoryResponse:
+    from ruflex.application.strict_expert_rules import expert_history
+
+    try:
+        return ExpertHistoryResponse(**expert_history(_expert_project(session_id, writable=False), run_id))
+    except (ProjectError, OSError, ValueError, RuntimeError) as error:
+        raise _expert_error(error) from error
+
+
+@app.post("/api/projects/{session_id}/training/{run_id}/expert-rules", response_model=ExpertModelRevision, status_code=201)
+def create_expert_rules(session_id: UUID, run_id: UUID, request: ExpertBoundRequest) -> ExpertModelRevision:
+    from ruflex.application.strict_expert_rules import save_expert_bounds
+
+    try:
+        root = _expert_project(session_id)
+        if request.request_id is None:
+            return save_expert_bounds(root, run_id, request.rules, request.parent_revision_id)
+        from uuid import uuid5
+        from ruflex.application.expert_requests import execute_expert_request
+        rules = tuple(rule if "rule_id" in rule.model_fields_set else rule.model_copy(
+            update={"rule_id": uuid5(request.request_id, f"rule:{index}")})
+            for index, rule in enumerate(request.rules))
+        payload = {"rules": [rule.model_dump(mode="json") for rule in rules],
+                   "parent_revision_id": str(request.parent_revision_id) if request.parent_revision_id else None}
+        return execute_expert_request(root, run_id, request.request_id, "save", payload, ExpertModelRevision,
+            lambda output: save_expert_bounds(root, run_id, rules, request.parent_revision_id, output_id=output))
+    except (ProjectError, OSError, ValueError, RuntimeError) as error:
+        raise _expert_error(error) from error
+
+
+@app.post("/api/projects/{session_id}/training/{run_id}/expert-rules/predict", response_model=ExpertPrediction, status_code=201)
+def save_expert_prediction(session_id: UUID, run_id: UUID, request: ExpertPredictionRequest) -> ExpertPrediction:
+    from ruflex.application.strict_expert_rules import predict_expert
+
+    try:
+        root = _expert_project(session_id)
+        if request.request_id is None:
+            return predict_expert(root, run_id, request.revision_id, request.inputs)
+        from ruflex.application.expert_requests import execute_expert_request
+        return execute_expert_request(root, run_id, request.request_id, "predict",
+            request.model_dump(mode="json", exclude={"request_id"}), ExpertPrediction,
+            lambda output: predict_expert(root, run_id, request.revision_id, request.inputs, output_id=output))
+    except (ProjectError, OSError, ValueError, RuntimeError) as error:
+        raise _expert_error(error) from error
+
+
+@app.post("/api/projects/{session_id}/training/{run_id}/expert-rules/inference", response_model=ExpertInferenceResponse)
+def infer_expert_prediction(session_id: UUID, run_id: UUID, request: ExpertInferenceRequest) -> ExpertInferenceResponse:
+    """Exact persisted-model inference without saving a prediction or fitting."""
+    from ruflex.application.strict_expert_rules import predict_expert_matrix
+
+    try:
+        root = _expert_project(session_id, writable=False)
+        result = predict_expert_matrix(root, run_id, request.revision_id, [request.inputs])
+        return ExpertInferenceResponse(source_run_id=run_id, revision_id=request.revision_id,
+            model_sha256=result.model_sha256, inputs=request.inputs, base_prediction=result.base_predictions[0],
+            final_prediction=result.final_predictions[0], matched_rule_ids=result.matched_rule_ids[0])
+    except (ProjectError, OSError, ValueError, RuntimeError) as error:
+        raise _expert_error(error) from error
+
+
+@app.post("/api/projects/{session_id}/training/{run_id}/expert-rules/fine-tune", response_model=ExpertModelRevision, status_code=201)
+def tune_expert_model(session_id: UUID, run_id: UUID, request: ExpertFineTuneRequest) -> ExpertModelRevision:
+    from ruflex.application.strict_expert_rules import (
+        fine_tune_expert, _source, _effective_fine_tune_config, _root_fine_tune_binding,
+    )
+
+    try:
+        root = _expert_project(session_id)
+        run = _source(root, run_id)
+        config = _effective_fine_tune_config(run, request.config)
+        root_binding = _root_fine_tune_binding(run) if request.revision_id is None else None
+        if request.request_id is None:
+            return fine_tune_expert(root, run_id, request.revision_id, request.epochs, config=config,
+                                    expected_root_binding=root_binding)
+        from ruflex.application.expert_requests import execute_expert_request
+        legacy = request.model_dump(mode="json", exclude={"request_id", "config"})
+        payload = {**legacy, "config": config.model_dump(mode="json")}
+        if root_binding is not None:
+            payload["root_binding"] = root_binding
+        return execute_expert_request(root, run_id, request.request_id, "fine-tune",
+            payload, ExpertModelRevision,
+            lambda output: fine_tune_expert(root, run_id, request.revision_id, request.epochs,
+                                            output_id=output, config=config, expected_root_binding=root_binding),
+            legacy_fine_tune_payload=legacy if request.config is None and request.revision_id is not None else None)
+    except (ProjectError, OSError, ValueError, RuntimeError) as error:
+        raise _expert_error(error) from error
+
+
+@app.post("/api/projects/{session_id}/training/{run_id}/expert-rules/jobs", response_model=Job, status_code=201)
+def start_expert_fine_tuning_job(session_id: UUID, run_id: UUID, request: ExpertFineTuneRequest) -> Job:
+    from ruflex.application.expert_jobs import start_expert_job
+    from uuid import uuid4
+    try:
+        return start_expert_job(_expert_project(session_id), run_id, request.revision_id,
+                                request.epochs, request.request_id or uuid4(), config=request.config)
+    except (ProjectError, OSError, ValueError, RuntimeError) as error:
+        raise _expert_error(error) from error
+
+
+@app.get("/api/projects/{session_id}/training/{run_id}/expert-rules/jobs/{job_id}", response_model=Job)
+def get_expert_fine_tuning_job(session_id: UUID, run_id: UUID, job_id: UUID) -> Job:
+    from ruflex.application.expert_jobs import get_expert_job
+    try:
+        return get_expert_job(_expert_project(session_id, writable=False), run_id, job_id)
+    except (ProjectError, OSError, ValueError, RuntimeError) as error:
+        raise _expert_error(error) from error
+
+
+@app.post("/api/projects/{session_id}/training/{run_id}/expert-rules/jobs/{job_id}/{action}", response_model=Job)
+def control_expert_fine_tuning_job(session_id: UUID, run_id: UUID, job_id: UUID, action: str) -> Job:
+    from ruflex.application.expert_jobs import cancel_expert_job, resume_expert_job
+    try:
+        root = _expert_project(session_id)
+        if action == "cancel":
+            return cancel_expert_job(root, run_id, job_id)
+        if action == "resume":
+            return resume_expert_job(root, run_id, job_id)
+        raise ValueError("Unknown expert job action.")
+    except (ProjectError, OSError, ValueError, RuntimeError) as error:
+        raise _expert_error(error) from error
+
+
+@app.post("/api/projects/{session_id}/training/{run_id}/expert-rules/batches", status_code=201)
+def create_expert_csv_batch(session_id: UUID, run_id: UUID, request: ExpertCSVRequest):
+    from ruflex.application.expert_batches import predict_csv
+    from ruflex.application.expert_requests import execute_expert_request
+    from ruflex.domain.expert_batch import ExpertBatch
+    from uuid import uuid4
+    try:
+        root = _expert_project(session_id)
+        return execute_expert_request(root, run_id, request.request_id or uuid4(), 'csv',
+            request.model_dump(mode='json', exclude={'request_id'}), ExpertBatch,
+            lambda output: predict_csv(root, run_id, request.revision_id, request.csv_text, output_id=output))
+    except (ProjectError, OSError, ValueError, RuntimeError) as error:
+        raise _expert_error(error) from error
+
+
+@app.post("/api/projects/{session_id}/training/{run_id}/expert-rules/validation", status_code=201)
+def create_expert_validation(session_id: UUID, run_id: UUID, request: ExpertValidationRequest):
+    from ruflex.application.expert_batches import evaluate_expert_validation
+    from ruflex.application.expert_requests import execute_expert_request
+    from ruflex.domain.expert_batch import ExpertBatch
+    from uuid import uuid4
+    try:
+        root = _expert_project(session_id)
+        return execute_expert_request(root, run_id, request.request_id or uuid4(), 'validation',
+            request.model_dump(mode='json', exclude={'request_id'}), ExpertBatch,
+            lambda output: evaluate_expert_validation(root, run_id, request.revision_id, output_id=output))
+    except (ProjectError, OSError, ValueError, RuntimeError) as error:
+        raise _expert_error(error) from error
+
+
+@app.get("/api/projects/{session_id}/training/{run_id}/expert-rules/batches")
+def list_expert_batches(session_id: UUID, run_id: UUID):
+    from ruflex.application.expert_batches import load_expert_batch
+    from ruflex.application.strict_expert_rules import _root
+    try:
+        root = _expert_project(session_id, writable=False)
+        return sorted([load_expert_batch(root, run_id, UUID(path.stem))
+                       for path in (_root(root, run_id) / 'batches').glob('*.json')],
+                      key=lambda item: (item.created_at, str(item.batch_id)), reverse=True)
+    except (ProjectError, OSError, ValueError, RuntimeError) as error:
+        raise _expert_error(error) from error
+
+
+@app.get("/api/projects/{session_id}/training/{run_id}/expert-rules/batches/{batch_id}/csv")
+def download_expert_batch_csv(session_id: UUID, run_id: UUID, batch_id: UUID):
+    from ruflex.application.expert_batches import load_expert_batch, expert_batch_csv
+    from ruflex.application.strict_expert_rules import _source
+    try:
+        root = _expert_project(session_id, writable=False)
+        return Response(expert_batch_csv(load_expert_batch(root, run_id, batch_id),
+                                        _source(root, run_id).feature_columns), media_type='text/csv',
+                        headers={'Content-Disposition': f'attachment; filename="expert-{batch_id}.csv"'})
+    except (ProjectError, OSError, ValueError, RuntimeError) as error:
+        raise _expert_error(error) from error
+
+
+@app.get("/api/projects/{session_id}/training/{run_id}/expert-rules/packages/{revision_id}")
+def download_expert_package(session_id: UUID, run_id: UUID, revision_id: UUID):
+    from ruflex.application.expert_package import export_expert_package
+    try:
+        content = export_expert_package(_expert_project(session_id, writable=False), run_id, revision_id)
+        return Response(content, media_type='application/zip',
+                        headers={'Content-Disposition': f'attachment; filename="expert-version-{revision_id}.zip"'})
+    except (ProjectError, OSError, ValueError, RuntimeError) as error:
+        raise _expert_error(error) from error
+
+
+@app.post("/api/projects/{session_id}/expert-rules/verify-package")
+def inspect_expert_package(session_id: UUID, request: ExpertPackageRequest):
+    import base64
+    import binascii
+    from ruflex.application.expert_package import verify_expert_package
+    try:
+        _expert_project(session_id, writable=False)
+        return verify_expert_package(base64.b64decode(request.zip_base64, validate=True))
+    except (ProjectError, OSError, ValueError, RuntimeError, KeyError, TypeError, binascii.Error) as error:
+        raise _expert_error(error) from error
+
+
+@app.post("/api/projects/{session_id}/training/{run_id}/expert-rules/native-parameters/commit",
+          response_model=ExpertModelRevision, status_code=201)
+def commit_native_parameters(session_id: UUID, run_id: UUID, request: NativeCommitRequest):
+    import sqlite3
+    from ruflex.application.native_parameter_commit import commit_parameters
+    try:
+        return commit_parameters(_expert_project(session_id), run_id, request)
+    except FileNotFoundError as error:
+        raise _expert_error(error) from error
+    except (OSError, sqlite3.OperationalError) as error:
+        raise HTTPException(503, detail="Сохранение прервано. Восстановите тот же запрос.") from error
+    except (ProjectError, ValueError, RuntimeError) as error:
+        raise _expert_error(error) from error
+
+
+@app.post("/api/projects/{session_id}/training/{run_id}/expert-rules/native-parameters/spec")
+def get_native_parameter_spec(session_id: UUID, run_id: UUID, request: NativeSelection):
+    from ruflex.application.native_parameter_preview import parameter_spec
+    try:
+        return parameter_spec(_expert_project(session_id, writable=False), run_id, request.revision_id)
+    except (ProjectError, OSError, ValueError, RuntimeError) as error:
+        raise _expert_error(error) from error
+
+
+@app.post("/api/projects/{session_id}/training/{run_id}/expert-rules/native-parameters/preview")
+def preview_native_parameters(session_id: UUID, run_id: UUID, request: NativePreviewRequest):
+    from ruflex.application.native_parameter_preview import InexactScalar, preview_parameters
+    try:
+        return preview_parameters(_expert_project(session_id, writable=False), run_id, request)
+    except InexactScalar as error:
+        raise HTTPException(422, detail={"message": str(error), "suggestion": error.suggestion}) from error
+    except (ProjectError, OSError, ValueError, RuntimeError) as error:
+        raise _expert_error(error) from error
+
+
+@app.get("/api/projects/{session_id}/training/{run_id}/expert-rules/native-rules")
+def get_native_trained_rules(session_id: UUID, run_id: UUID, revision_id: UUID | None = None):
+    from ruflex.application.native_rule_inspection import inspect_native_rules
+    try:
+        return inspect_native_rules(_expert_project(session_id, writable=False), run_id, revision_id)
+    except (ProjectError, OSError, ValueError, RuntimeError) as error:
+        raise _expert_error(error) from error
+
+
+@app.get("/api/projects/{session_id}/training/{run_id}/expert-rules/native-parameter-changes/{revision_id}")
+def get_native_parameter_changes(session_id: UUID, run_id: UUID, revision_id: UUID):
+    from ruflex.application.native_rule_inspection import compare_native_parameters
+    try:
+        return compare_native_parameters(_expert_project(session_id, writable=False), run_id, revision_id)
+    except (ProjectError, OSError, ValueError, RuntimeError) as error:
+        raise _expert_error(error) from error
+
+
+@app.get("/api/projects/{session_id}/training/{run_id}/expert-rules/compare", response_model=ExpertRevisionComparison)
+def get_expert_revision_comparison(session_id: UUID, run_id: UUID, baseline_id: UUID, candidate_id: UUID):
+    from ruflex.application.expert_comparison import compare_expert_revisions
+    try:
+        return compare_expert_revisions(_expert_project(session_id, writable=False), run_id, baseline_id, candidate_id)
+    except (ProjectError, OSError, ValueError, RuntimeError) as error:
+        raise _expert_error(error) from error
+
+
+def _initialization_session(session_id: UUID, writable=False):
+    session = service.get(session_id)
+    if writable and session.project.read_only:
+        raise ProjectReadOnlyError("Проект открыт только для чтения.")
+    return session.project
+
+
+@app.post("/api/projects/{session_id}/training/initializations/catalog")
+def initial_parameters_catalog(session_id: UUID, settings: InitializationSettings):
+    from ruflex.application.native_initialization import catalog
+    try:
+        project = _initialization_session(session_id)
+        return catalog(project.root, project.id, settings)
+    except (ProjectError, ValueError, RuntimeError, OSError) as error:
+        raise _expert_error(error) from error
+
+
+def _initialization_draft(session_id, request, save):
+    from ruflex.application.native_initialization import draft_initialization
+    from ruflex.application.native_parameter_preview import InexactScalar
+    try:
+        project = _initialization_session(session_id, writable=save)
+        return draft_initialization(project.root, project.id, request, save=save)
+    except InexactScalar as error:
+        raise HTTPException(422, detail={"message": str(error), "suggestion": error.suggestion}) from error
+    except (ProjectError, ValueError, RuntimeError, OSError) as error:
+        raise _expert_error(error) from error
+
+
+@app.post("/api/projects/{session_id}/training/initializations/preview")
+def preview_initial_parameters(session_id: UUID, request: InitializationDraft):
+    return _initialization_draft(session_id, request, False)
+
+
+@app.post("/api/projects/{session_id}/training/initializations/commit", status_code=201)
+def commit_initial_parameters(session_id: UUID, request: InitializationDraft):
+    return _initialization_draft(session_id, request, True)
+
+
+@app.post("/api/projects/{session_id}/training/initializations/saved")
+def list_initial_parameters(session_id: UUID, settings: InitializationSettings):
+    from ruflex.application.native_initialization import saved_initializations
+    try:
+        project = _initialization_session(session_id)
+        return saved_initializations(project.root, project.id, settings)
+    except (ProjectError, ValueError, RuntimeError, OSError) as error:
+        raise _expert_error(error) from error
+
+
+@app.get("/api/projects/{session_id}/training/initializations/artifacts/{digest}")
+def get_initial_parameters(session_id: UUID, digest: str):
+    from ruflex.application.native_initialization import initialization_receipt
+    try:
+        project = _initialization_session(session_id)
+        return initialization_receipt(project.root, project.id, digest)
+    except (ProjectError, ValueError, RuntimeError, OSError) as error:
+        raise _expert_error(error) from error
+
+
+@app.post("/api/projects/{session_id}/training/initializations/fit", status_code=202)
+def start_initialized_fit(session_id: UUID, request: InitializedFit):
+    from ruflex.application.native_initialization_jobs import submit_fit, reserve_fit
+    try:
+        project = _initialization_session(session_id, writable=True)
+        job = reserve_fit(project.root, project.id, request)
+        if job.status == "queued":
+            submit_fit(project.root, project.id, job.job_id)
+        return job
+    except (ProjectError, ValueError, RuntimeError, OSError) as error:
+        raise _expert_error(error) from error
+
+
+@app.get("/api/projects/{session_id}/training/initializations/jobs/{job_id}")
+def get_initialized_fit(session_id: UUID, job_id: UUID):
+    from ruflex.application.native_initialization_jobs import get_job
+    try:
+        project = _initialization_session(session_id)
+        return get_job(project.root, project.id, job_id)
+    except (ProjectError, ValueError, RuntimeError, OSError) as error:
+        raise _expert_error(error) from error
+
+
+@app.post("/api/projects/{session_id}/training/initializations/jobs/{job_id}/cancel")
+def cancel_initialized_fit(session_id: UUID, job_id: UUID):
+    from ruflex.application.native_initialization_jobs import cancel_fit
+    try:
+        project = _initialization_session(session_id, writable=True)
+        return cancel_fit(project.root, project.id, job_id)
+    except (ProjectError, ValueError, RuntimeError, OSError) as error:
+        raise _expert_error(error) from error
 
 
 @app.post("/api/projects/training/run", response_model=TrainingRun, status_code=201)

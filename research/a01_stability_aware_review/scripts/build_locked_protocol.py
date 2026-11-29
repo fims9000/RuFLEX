@@ -27,10 +27,10 @@ def build(config_root: Path = CONFIG) -> dict[str, str]:
         "selection_rule": plan["selected_run_rule"], "decision_threshold": plan["decision_threshold"],
         "claim_boundaries": plan["claim_boundaries"], "final_test": plan["final_test"],
     }
-    (config_root / "locked_protocol.json").write_text(canonical_json(locked_protocol) + "\n", encoding="utf-8")
+    (config_root / "locked_protocol.json").write_bytes((canonical_json(locked_protocol) + "\n").encode("utf-8"))
     manifest = {"schema_version": 1, "study": plan["study"], "status": plan["status"], "immutable_style": True, "locked_protocol_sha256": sha256_bytes((config_root / "locked_protocol.json").read_bytes()), **locked_protocol}
     manifest["manifest_id"] = sha256_bytes(canonical_json(manifest).encode("utf-8"))
-    (config_root / "locked_manifest.json").write_text(canonical_json(manifest) + "\n", encoding="utf-8")
+    (config_root / "locked_manifest.json").write_bytes((canonical_json(manifest) + "\n").encode("utf-8"))
     return {"protocol_sha256": protocol_hash, "dataset_spec_sha256": datasets["dataset_spec_sha256"], "model_spec_sha256": models["model_spec_sha256"], "execution_plan_sha256": execution_hash, "manifest_id": manifest["manifest_id"]}
 
 

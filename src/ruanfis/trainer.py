@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass
-from typing import Iterable
+from typing import Callable, Iterable
 
 import torch
 from torch import Tensor, nn
@@ -140,9 +140,11 @@ class FuzzyTrainer:
         model: nn.Module,
         config: TrainingConfig,
         loss_fn: nn.Module | None = None,
+        *, generator: torch.Generator | None = None,
     ) -> None:
         self.model = model
         self.config = config
+        self.generator = generator
         self.loss_fn = loss_fn or self._default_loss(config.task_type)
 
     def fit(
@@ -151,6 +153,8 @@ class FuzzyTrainer:
         train_targets: Tensor,
         validation_inputs: Tensor | None = None,
         validation_targets: Tensor | None = None,
+        *,
+        epoch_observer: Callable[[EpochRecord, int], None] | None = None,
     ) -> TrainingResult:
         has_validation = validation_inputs is not None and validation_targets is not None
         if (validation_inputs is None) != (validation_targets is None):
@@ -203,6 +207,9 @@ class FuzzyTrainer:
                 epochs_without_improvement = 0
             else:
                 epochs_without_improvement += 1
+
+            if epoch_observer is not None:
+                epoch_observer(copy.deepcopy(history[-1]), best_epoch)
 
             if self.config.patience is not None and epochs_without_improvement >= self.config.patience:
                 break
@@ -347,7 +354,7 @@ class FuzzyTrainer:
         if batch_size <= 0:
             raise ValueError("The batch size must be positive.")
         indices = (
-            torch.randperm(inputs.size(0), device=inputs.device)
+            torch.randperm(inputs.size(0), device=inputs.device, generator=self.generator)
             if self.config.shuffle
             else torch.arange(inputs.size(0), device=inputs.device)
         )

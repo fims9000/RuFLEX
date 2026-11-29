@@ -360,7 +360,7 @@ def load_dataset_profile(project_root:Path)->DatasetProfile:
 def load_data_audit(project_root:Path)->DataAuditReport:
  return DataAuditReport.model_validate_json((Path(project_root)/"data"/"data-audit.json").read_text(encoding="utf-8"))
 
-def load_dataset_frame(project_root:Path)->pd.DataFrame:
- contract=load_dataset_contract(project_root)
+def load_dataset_frame(project_root:Path, *, contract:DatasetContract|None=None)->pd.DataFrame:
+ if contract is None: contract=load_dataset_contract(project_root)
  with ArtifactStore(project_root).open(ArtifactRef(sha256=contract.source_artifact_sha256)) as handle:
   return pd.read_excel(handle) if contract.source_format=='xlsx' else pd.read_csv(handle)

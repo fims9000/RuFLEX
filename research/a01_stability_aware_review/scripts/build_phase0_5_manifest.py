@@ -30,7 +30,7 @@ def build(config_root: Path = CONFIG) -> dict[str, str]:
         "benchmark_training": "NOT_EXECUTED",
     }
     payload["phase0_5_manifest_id"] = sha256_bytes(canonical_json(payload).encode("utf-8"))
-    (config_root / "phase0_5_manifest.json").write_text(canonical_json(payload) + "\n", encoding="utf-8")
+    (config_root / "phase0_5_manifest.json").write_bytes((canonical_json(payload) + "\n").encode("utf-8"))
     return {"statistical_analysis_plan_sha256": statistical_sha, "phase0_5_manifest_id": payload["phase0_5_manifest_id"]}
 
 

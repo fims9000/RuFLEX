@@ -201,6 +201,13 @@ deployment in every domain.
 ## Run the Studio
 
 For the Russian human-facing workflow, see [Studio quick start](docs/STUDIO_QUICK_START_RU.md).
+For initialization before training, editing trained native parameters, and
+continuation from saved weights, see [native model workflow](docs/product/NATIVE_MODEL_WORKFLOW_RU.md).
+For a complete saved teaching project and its reproducible capture route, see
+[local Golden Route demonstration](docs/product/LOCAL_GOLDEN_DEMO_RU.md).
+The [Russian walkthrough](docs/product/DEMO_WALKTHROUGH_RU.md) gives a short
+presentation route. [Fresh Windows installation QA](docs/qa/CLEAN_INSTALL_WINDOWS_QA.md)
+records the verified installation and reopen checks.
 The scoped release-hardening record and remaining limitations are maintained in
 [release-candidate QA](docs/qa/V1_3_RELEASE_CANDIDATE_HARDENING.md).
 
@@ -218,6 +225,22 @@ npm ci
 cd ..
 ./scripts/run_studio.sh
 ```
+
+On Windows, use PowerShell from the repository root:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e '.[dev,studio]'
+Set-Location frontend
+npm.cmd ci
+Set-Location ..
+.\.venv\Scripts\python.exe scripts/run_studio.py
+```
+
+The Python launcher also runs on Linux/macOS. It uses the same ports and
+environment overrides as the shell launcher and waits for both services to
+be ready. If startup fails or either service exits, it stops its own children.
+See [Windows startup and checks](docs/qa/WINDOWS_BROWSER_TESTS.md).
 
 After installing the Python and frontend dependencies, the simplest local
 start is one command from the repository root:

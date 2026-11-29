@@ -20,6 +20,7 @@ class LineageNode(BaseModel):
     target: WorkbenchTarget
     object_id: str | None = None
     status: str | None = None
+    bindings: dict[str, str] = Field(default_factory=dict)
 
 
 class LineageEdge(BaseModel):

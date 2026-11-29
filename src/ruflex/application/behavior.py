@@ -172,7 +172,7 @@ def behavior_result_trace_bindings_match(spec: BehaviorSpec, result: BehaviorSpe
 
 
 def run_behavior_spec(project_root: Path, spec_id: UUID) -> BehaviorSpecResult:
-    spec = BehaviorSpec.model_validate_json((_root(project_root) / f"{spec_id}.json").read_text())
+    spec = BehaviorSpec.model_validate_json((_root(project_root) / f"{spec_id}.json").read_text(encoding="utf-8"))
     result = evaluate_behavior_spec(project_root, spec)
     _atomic_write_text(_root(project_root) / f"result-{result.result_id}.json", result.model_dump_json(indent=2))
     _atomic_write_text(_root(project_root) / "active-result.json", json.dumps({"result_id": str(result.result_id)}))
@@ -180,14 +180,14 @@ def run_behavior_spec(project_root: Path, spec_id: UUID) -> BehaviorSpecResult:
 
 
 def load_behavior_spec(project_root: Path, spec_id: UUID) -> BehaviorSpec:
-    return BehaviorSpec.model_validate_json((_root(project_root) / f"{spec_id}.json").read_text())
+    return BehaviorSpec.model_validate_json((_root(project_root) / f"{spec_id}.json").read_text(encoding="utf-8"))
 
 
 def list_behavior_specs(project_root: Path) -> list[BehaviorSpec]:
     root = _root(project_root)
     return sorted(
         (
-            BehaviorSpec.model_validate_json(path.read_text())
+            BehaviorSpec.model_validate_json(path.read_text(encoding="utf-8"))
             for path in root.glob("*.json")
             if path.name not in {"active-spec.json", "active-result.json"}
             and not path.name.startswith(("result-", "comparison-"))
@@ -200,7 +200,7 @@ def list_behavior_specs(project_root: Path) -> list[BehaviorSpec]:
 def list_behavior_results(project_root: Path) -> list[BehaviorSpecResult]:
     root = _root(project_root)
     return sorted(
-        (BehaviorSpecResult.model_validate_json(path.read_text()) for path in root.glob("result-*.json")),
+        (BehaviorSpecResult.model_validate_json(path.read_text(encoding="utf-8")) for path in root.glob("result-*.json")),
         key=lambda result: result.created_at,
         reverse=True,
     )
@@ -209,12 +209,12 @@ def list_behavior_results(project_root: Path) -> list[BehaviorSpecResult]:
 def list_behavior_revision_comparisons(project_root: Path) -> list[BehaviorRevisionComparison]:
     root = _root(project_root)
     return sorted(
-        (BehaviorRevisionComparison.model_validate_json(path.read_text()) for path in root.glob("comparison-*.json")),
+        (BehaviorRevisionComparison.model_validate_json(path.read_text(encoding="utf-8")) for path in root.glob("comparison-*.json")),
         key=lambda comparison: comparison.created_at,
         reverse=True,
     )
 
 
 def load_latest_behavior_result(project_root: Path) -> BehaviorSpecResult:
-    pointer = json.loads((_root(project_root) / "active-result.json").read_text())
-    return BehaviorSpecResult.model_validate_json((_root(project_root) / f"result-{pointer['result_id']}.json").read_text())
+    pointer = json.loads((_root(project_root) / "active-result.json").read_text(encoding="utf-8"))
+    return BehaviorSpecResult.model_validate_json((_root(project_root) / f"result-{pointer['result_id']}.json").read_text(encoding="utf-8"))
