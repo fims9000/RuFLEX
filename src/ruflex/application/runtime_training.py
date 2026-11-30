@@ -27,21 +27,15 @@ from ruflex.runtime.errors import RuntimeIncompatibleError
 from ruflex.runtime.registry import RuntimeRegistry
 
 
-def train_with_adapter(
-    project_root: Path, *, registry: RuntimeRegistry, adapter_key: str, adapter_version: str | None = None,
-    model_kind: str, seed: int | None = None, split_seed: int | None = None,
-    training_seed: int | None = None, validation_fraction: float = .2,
-    test_fraction: float = .2, parameters: dict | None = None,
-    split_contract_id: str | None = None, declared_training_config: dict | None = None,
-) -> TrainingRun:
-    """Execute one trusted adapter while retaining the core data firewall."""
-    _ensure_validation_policy_selection_open(project_root)
-    adapter = registry.resolve_model_adapter(adapter_key, version=adapter_version)
+def prepare_training_inputs(project_root, adapter, model_kind, seed, split_seed, training_seed,
+                            validation_fraction, test_fraction, parameters, split_contract_id):
     contract = load_dataset_contract(project_root)
     if not adapter.descriptor.supports_model_kind_task(model_kind, contract.task):
-        raise RuntimeIncompatibleError(f"Adapter {adapter_key!r} cannot train model kind {model_kind!r} for task {contract.task!r}.")
+        raise RuntimeIncompatibleError(
+            f"Adapter {adapter.descriptor.identity.key!r} cannot train model kind {model_kind!r} for task {contract.task!r}."
+        )
     resolved_split, resolved_training, protocol = _resolve_randomness(seed=seed, split_seed=split_seed, training_seed=training_seed)
-    frame = load_dataset_frame(project_root)
+    frame = load_dataset_frame(project_root, contract=contract)
     split_contract = load_split_contract(project_root, split_contract_id) if split_contract_id else None
     if split_contract is not None:
         if split_contract.split_seed != resolved_split:
@@ -60,6 +54,29 @@ def train_with_adapter(
     ))
     if split.validation_features.shape[0] == 0:
         raise RuntimeIncompatibleError("The resolved validation split is empty.")
+    return contract, split_contract, split, resolved_split, resolved_training, protocol
+
+
+def train_with_adapter(
+    project_root: Path, *, registry: RuntimeRegistry, adapter_key: str, adapter_version: str | None = None,
+    model_kind: str, seed: int | None = None, split_seed: int | None = None,
+    training_seed: int | None = None, validation_fraction: float = .2,
+    test_fraction: float = .2, parameters: dict | None = None,
+    split_contract_id: str | None = None, declared_training_config: dict | None = None,
+    initialization_sha=None, project_id=None, run_id=None, publish=None, epoch_observer=None,
+) -> TrainingRun:
+    """Execute one trusted adapter while retaining the core data firewall."""
+    _ensure_validation_policy_selection_open(project_root)
+    adapter = registry.resolve_model_adapter(adapter_key, version=adapter_version)
+    contract, split_contract, split, resolved_split, resolved_training, protocol = prepare_training_inputs(
+        project_root, adapter, model_kind, seed, split_seed, training_seed,
+        validation_fraction, test_fraction, parameters, split_contract_id)
+    initialization = None
+    if initialization_sha is not None:
+        from ruflex.application.native_initialization import verify_initialization_for_fit
+        initialization = verify_initialization_for_fit(project_root, initialization_sha, project_id,
+            adapter, contract, split_contract, split, resolved_training, parameters)
+        initialization.epoch_observer = epoch_observer
     if contract.task == "binary_classification":
         train_labels = np.asarray(split.train_targets, dtype=float).reshape(-1)
         validation_labels = np.asarray(split.validation_targets, dtype=float).reshape(-1)
@@ -85,7 +102,7 @@ def train_with_adapter(
         preprocessing_identity=preprocessing_sha,
         model_kind=model_kind,
     )
-    result = adapter.fit(request)
+    result = adapter.fit(request) if initialization is None else adapter.fit_initialized(request, initialization)
     # Core owns dataset/preprocessing provenance even when an adapter chooses
     # a declarative JSON artifact representation.  This does not alter model
     # parameters or predictions; it binds the result to the canonical input.
@@ -103,7 +120,8 @@ def train_with_adapter(
         serialized_artifact,
         metadata=ArtifactMetadata(
             media_type=result.artifact_media_type, source_kind="generated",
-            original_name=f"{model_kind}.runtime-artifact", parent_artifacts=[contract.source_artifact_sha256, preprocessing_sha],
+            original_name=f"{model_kind}.runtime-artifact", parent_artifacts=[contract.source_artifact_sha256, preprocessing_sha]
+            + ([initialization_sha] if initialization is not None else []),
             producer={"component": "ruflex.runtime", "adapter": adapter.descriptor.identity.canonical_key},
         ),
     )
@@ -131,6 +149,11 @@ def train_with_adapter(
         model_artifact_sha256=artifact.sha256, adapter_key=identity.key, adapter_version=identity.version,
         adapter_provider=identity.provider, adapter_kind=identity.kind, runtime_capability_snapshot_hash=registry.snapshot()["sha256"],
         declared_training_config=declared_training_config,
+        **({"run_id": run_id, "initialization_artifact_sha256": initialization_sha,
+            "initialization_state_sha256": initialization.state_sha256} if initialization is not None else {}),
     )
-    persist_training_run(project_root, run, registry=registry)
+    if publish is None:
+        persist_training_run(project_root, run, registry=registry)
+    else:
+        publish(run, registry)
     return run

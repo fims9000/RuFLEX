@@ -4,6 +4,8 @@ import csv
 import hashlib
 import subprocess
 import shutil
+import os
+import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -669,7 +671,7 @@ def write_checklist() -> None:
                 "2. Внешняя сравнительная таблица включает `Gradient Boosting`.",
                 "3. Переписаны основной текст статьи и расширенные материалы под актуальную архитектурную серию.",
                 "4. Собраны `article_final_ru.docx` и `article_extended_materials_ru.docx` с встроенными схемами, таблицами и визуально оформленными формулами.",
-                "5. Автоматически собраны `article_final_ru.pdf` и `article_extended_materials_ru.pdf`.",
+                "5. Выполнена попытка конвертации PDF; результат и использованный конвертер указаны в q2_build_report_ru.md.",
                 "6. Подготовлен пакет `docs/article/q2_submission_package`.",
                 "",
                 "## Что остается сделать вручную перед подачей",
@@ -687,7 +689,7 @@ def write_checklist() -> None:
                 "1. Сравнительные таблицы уже синхронизированы с текстом статьи.",
                 "2. Основные markdown-версии и офисные версии теперь относятся к одной и той же финальной архитектурной серии.",
                 "3. Визуальный манифест и benchmark-сводка уже указывают на правильные материалы.",
-                "4. PDF-версии уже включены в submission-пакет и не требуют отдельной ручной конвертации.",
+                "4. PDF включаются в submission-пакет только при успешной конвертации. Проверьте статусы в q2_build_report_ru.md.",
             ]
         ),
         encoding="utf-8",
@@ -714,7 +716,7 @@ def write_build_report(pdf_statuses: dict[str, str]) -> None:
             "",
             "## Примечание",
             "",
-            "В текущей сборке PDF-превью включены в пакет наряду с `docx`-версиями и могут использоваться как основные review-артефакты там, где площадка принимает PDF на этапе подачи.",
+            "PDF-превью включаются в пакет при успешной конвертации. Статус каждого документа указан выше; отсутствие конвертера не означает готовность PDF.",
             "",
             "Оставшийся технический риск относится только к площадкам, которые требуют именно `docx` с редактируемыми Word-equation формулами уже на этапе submission. В текущей сборке формулы встроены в `docx` как визуально оформленные объекты, поэтому для такой площадки нужен отдельный ручной проход по формулам на финальном этапе верстки.",
         ]
@@ -769,7 +771,7 @@ def populate_package(
                 "",
                 "## Примечание",
                 "",
-                "В текущем пакете уже лежат `article_final_ru.pdf` и `article_extended_materials_ru.pdf`. Если целевая площадка принимает PDF на этапе рецензирования, эти файлы можно использовать как основные review-артефакты.",
+                "При успешной конвертации пакет содержит article_final_ru.pdf и article_extended_materials_ru.pdf. Перед использованием проверьте их наличие, статусы в q2_build_report_ru.md и визуальное отображение.",
                 "",
                 "Формулы в текущих `docx` визуально оформлены и встроены в документ. Если журнал требует именно редактируемые Word-equation объекты уже на этапе подачи, этот этап нужно выполнить вручную перед отправкой.",
             ]
@@ -792,25 +794,29 @@ def convert_docx_to_pdf(source_docx: Path, output_pdf: Path) -> str:
     if output_pdf.exists():
         output_pdf.unlink()
     try:
-        subprocess.run(
-            [
-                "libreoffice",
-                "--headless",
-                "--convert-to",
-                "pdf",
-                "--outdir",
-                str(output_pdf.parent),
-                str(source_docx),
-            ],
-            cwd=ROOT,
-            check=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
+        with tempfile.TemporaryDirectory(prefix='ruflex-pdf-') as temporary:
+            directory = Path(temporary)
+            office = shutil.which('libreoffice') or shutil.which('soffice')
+            generated = directory / (source_docx.stem + '.pdf')
+            if office:
+                command = [office, '-env:UserInstallation=' + (directory / 'profile').as_uri(),
+                           '--headless', '--convert-to', 'pdf', '--outdir', str(directory), str(source_docx.resolve())]
+                backend = 'LibreOffice'
+            elif os.name == 'nt':
+                command = ['powershell.exe', '-NoProfile', '-NonInteractive', '-STA', '-File',
+                           str(Path(__file__).with_name('convert_docx_word.ps1')),
+                           '-Source', str(source_docx.resolve()), '-Output', str(generated)]
+                backend = 'Word'
+            else:
+                raise FileNotFoundError('No supported PDF converter is installed.')
+            subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, text=True, timeout=120)
+            if not generated.is_file() or not generated.read_bytes().startswith(b'%PDF-'):
+                raise ValueError('Converter did not create a valid PDF output.')
+            shutil.copyfile(generated, output_pdf)
     except Exception as error:
         return f"не собрано автоматически ({type(error).__name__})"
-    return "собрано автоматически"
+    return f"собрано автоматически ({backend})"
 
 
 def normalize_text(text: str) -> str:

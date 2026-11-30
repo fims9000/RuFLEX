@@ -370,6 +370,7 @@ def build_bootstrapped_hierarchical_model(
     sample_inputs: Tensor,
     sample_targets: Tensor | None = None,
     bootstrap_config: BootstrapConfig | None = None,
+    *, generator: torch.Generator | None = None,
 ) -> DeepFuzzyFeatureModel:
     bootstrap = bootstrap_config or BootstrapConfig()
     current_samples = _to_feature_matrix(sample_inputs, config.input_dim, name="sample_inputs")
@@ -383,7 +384,7 @@ def build_bootstrapped_hierarchical_model(
     stages: list[FuzzyStage] = []
     stage_outputs: list[Tensor] = []
     for stage_config in config.stages:
-        stage = build_stage(stage_config, sample_inputs=current_samples)
+        stage = build_stage(stage_config, sample_inputs=current_samples, generator=generator)
         for connected_block in stage.blocks:
             local_inputs = current_samples.index_select(dim=1, index=connected_block.input_indices.cpu())
             initialize_transparent_block_from_samples(connected_block.block, local_inputs, config=bootstrap)
@@ -393,7 +394,7 @@ def build_bootstrapped_hierarchical_model(
             stage_outputs.append(current_samples)
 
     decision_inputs = compose_decision_inputs(config.decision_input_mode, raw_samples, tuple(stage_outputs))
-    decision_layer = build_decision_layer(config.decision_layer, sample_inputs=decision_inputs)
+    decision_layer = build_decision_layer(config.decision_layer, sample_inputs=decision_inputs, generator=generator)
     initialize_decision_layer_from_samples(
         decision_layer,
         decision_inputs,
@@ -568,12 +569,14 @@ def build_bootstrapped_shallow_model(
     sample_inputs: Tensor,
     sample_targets: Tensor | None = None,
     bootstrap_config: BootstrapConfig | None = None,
+    *, generator: torch.Generator | None = None,
 ) -> DeepFuzzyFeatureModel:
     return build_bootstrapped_hierarchical_model(
         config.as_hierarchical_config(),
         sample_inputs=sample_inputs,
         sample_targets=sample_targets,
         bootstrap_config=bootstrap_config,
+        generator=generator,
     )
 
 

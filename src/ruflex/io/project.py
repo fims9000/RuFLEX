@@ -5,17 +5,19 @@ from pathlib import Path
 
 import pandas as pd
 
+from ruflex._paths import filesystem_path
+
 
 def load_manifest(path: str | Path) -> dict:
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    return json.loads(filesystem_path(Path(path)).read_text(encoding="utf-8"))
 
 
 def save_manifest(manifest: dict, path: str | Path) -> None:
-    Path(path).write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    filesystem_path(Path(path)).write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
 
 def save_project_bundle(project, path: str | Path, include_dataset: bool = False) -> None:
-    root = Path(path)
+    root = filesystem_path(Path(path))
     root.mkdir(parents=True, exist_ok=True)
     (root / "artifacts").mkdir(exist_ok=True)
 
@@ -32,7 +34,7 @@ def save_project_bundle(project, path: str | Path, include_dataset: bool = False
 def load_project_bundle(path: str | Path):
     from ruflex.sdk.project import Project
 
-    root = Path(path)
+    root = filesystem_path(Path(path))
     manifest = load_manifest(root / "project.json")
     dataset_path = root / "artifacts" / "dataset.csv"
     frame = None

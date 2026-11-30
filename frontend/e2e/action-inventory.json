@@ -1,51 +1,1040 @@
 [
-  {"action_id":"dataset.continue","workspace":"Data","canonical_outcome":"persist declared draft DatasetContract if changed, then open model choice without fitting or final-test access","required_preconditions":["valid dataset draft","writable project when saving"],"read_only_behavior":"no dataset mutation","expected_error_state":"data errors keep editable draft visible","e2e_spec":"data-next-step.spec.ts"},
-  {"action_id":"models.open-data","workspace":"Models","canonical_outcome":"open Data to prepare missing DatasetContract without creating a model","required_preconditions":["open project"],"read_only_behavior":"navigation only","expected_error_state":"dataset read errors remain visible","e2e_spec":"model-choice-navigation.spec.ts"},
-  {"action_id":"models.open-training","workspace":"Models","canonical_outcome":"open native model selection for saved DatasetContract without fitting","required_preconditions":["confirmed DatasetContract"],"read_only_behavior":"navigation only; training remains disabled","expected_error_state":"unresolved DatasetContract blocks model creation","e2e_spec":"model-choice-navigation.spec.ts"},
-  {"action_id":"project.create","workspace":"Project","canonical_outcome":"persisted project session","required_preconditions":["valid path","project name"],"read_only_behavior":"not applicable before opening","expected_error_state":"typed project error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"project.quickstart.data","workspace":"Project","canonical_outcome":"opens Data workspace as an optional first step without computation or test access","required_preconditions":["open project with no model or dataset"],"read_only_behavior":"available","expected_error_state":"none; navigation only","e2e_spec":"project-lifecycle.spec.ts"},
-  {"action_id":"project.quickstart.training","workspace":"Project","canonical_outcome":"opens Training for a confirmed dataset without starting a fit or accessing the locked test split","required_preconditions":["open project with confirmed DatasetContract and no TrainingRun"],"read_only_behavior":"available","expected_error_state":"none; navigation only","e2e_spec":"project-lifecycle.spec.ts"},
-  {"action_id":"project.quickstart.study","workspace":"Project","canonical_outcome":"opens saved TrainingStudy without starting a new fit","required_preconditions":["open project with persisted TrainingStudy"],"read_only_behavior":"available","expected_error_state":"none; navigation only","e2e_spec":"project-lifecycle.spec.ts"},
-  {"action_id":"dataset.confirm","workspace":"Data","canonical_outcome":"persisted DatasetContract","required_preconditions":["tabular data","target","task"],"read_only_behavior":"disabled","expected_error_state":"typed dataset error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"split.freeze","workspace":"Training","canonical_outcome":"persisted SplitContract","required_preconditions":["DatasetContract","declared split identity where required"],"read_only_behavior":"disabled","expected_error_state":"split-contract error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"training.run","workspace":"Training","canonical_outcome":"persisted TrainingRun","required_preconditions":["DatasetContract","available adapter"],"read_only_behavior":"disabled","expected_error_state":"typed runtime/training error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"training.catalog.retry","workspace":"Training","canonical_outcome":"reloaded model capability catalog without starting training","required_preconditions":["failed capability catalog request"],"read_only_behavior":"available","expected_error_state":"visible catalog failure remains fail-closed","e2e_spec":"project-lifecycle.spec.ts"},
-  {"action_id":"study.start","workspace":"Training","canonical_outcome":"persisted StudyJob","required_preconditions":["DatasetContract","at least three seeds"],"read_only_behavior":"disabled","expected_error_state":"typed study error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"evaluation.save","workspace":"Evaluation","canonical_outcome":"AnalysisEvaluation","required_preconditions":["TrainingRun"],"read_only_behavior":"disabled","expected_error_state":"validation evidence error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"comparison.study.create","workspace":"Evaluation","canonical_outcome":"AnalysisComparison","required_preconditions":["TrainingStudy"],"read_only_behavior":"disabled","expected_error_state":"comparison error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"calibration.fit","workspace":"Evaluation","canonical_outcome":"CalibrationTransform","required_preconditions":["binary validation evaluation"],"read_only_behavior":"disabled","expected_error_state":"final-test firewall error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"threshold.select","workspace":"Evaluation","canonical_outcome":"DecisionThresholdPolicy","required_preconditions":["binary validation evaluation"],"read_only_behavior":"disabled","expected_error_state":"final-test firewall error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"selective_policy.create","workspace":"Evaluation","canonical_outcome":"SelectivePredictionPolicy","required_preconditions":["validation threshold"],"read_only_behavior":"disabled","expected_error_state":"policy provenance error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"slice.create","workspace":"Evaluation","canonical_outcome":"SliceAnalysis","required_preconditions":["DatasetContract","validation evaluation"],"read_only_behavior":"disabled","expected_error_state":"slice definition error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"stability.freeze","workspace":"Stability Lab","canonical_outcome":"StabilityGatePolicy","required_preconditions":["validation StudyStabilityAnalysis"],"read_only_behavior":"disabled","expected_error_state":"validation-only policy error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"final_test.execute","workspace":"Evaluation","canonical_outcome":"FinalTestEvaluation","required_preconditions":["validation evaluation","explicit confirmation"],"read_only_behavior":"disabled","expected_error_state":"final-test firewall error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"explanation.generate","workspace":"Evidence","canonical_outcome":"ExplanationContract","required_preconditions":["run","applicable explainer"],"read_only_behavior":"disabled","expected_error_state":"capability unavailable","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"explanation.check","workspace":"Evidence","canonical_outcome":"ExplanationCheck","required_preconditions":["ExplanationContract"],"read_only_behavior":"disabled","expected_error_state":"check error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"behavior.run","workspace":"Evidence","canonical_outcome":"BehaviorSpec and result","required_preconditions":["revision-bound model or FIS"],"read_only_behavior":"disabled","expected_error_state":"behavior requirement error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"condition_demo.run","workspace":"Evidence","canonical_outcome":"condition monitoring evidence","required_preconditions":["run","selective policy"],"read_only_behavior":"disabled","expected_error_state":"policy required","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"assurance.create","workspace":"Evidence","canonical_outcome":"AssuranceCase","required_preconditions":["persisted project evidence"],"read_only_behavior":"disabled","expected_error_state":"assurance error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"bundle.export","workspace":"Evidence","canonical_outcome":"VerificationBundle","required_preconditions":["AssuranceCase"],"read_only_behavior":"disabled","expected_error_state":"assurance required","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"bundle.download","workspace":"Evidence","canonical_outcome":"verified VerificationBundle ZIP","required_preconditions":["persisted VerificationBundle"],"read_only_behavior":"available","expected_error_state":"missing or corrupt archive","e2e_spec":"assurance-case.spec.ts"},
-  {"action_id":"project.open","workspace":"Project","canonical_outcome":"opened project session","required_preconditions":["existing project path"],"read_only_behavior":"can open read-only","expected_error_state":"typed project error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"project.description.update","workspace":"Project","canonical_outcome":"persisted project metadata","required_preconditions":["open writable project"],"read_only_behavior":"disabled","expected_error_state":"typed project error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"dataset.inspect","workspace":"Data","canonical_outcome":"dataset profile","required_preconditions":["tabular data"],"read_only_behavior":"available","expected_error_state":"dataset parsing error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"dataset.import","workspace":"Data","canonical_outcome":"selected CSV/XLSX candidate; target and persisted contract require explicit confirmation","required_preconditions":["supported file","confirmed target and task"],"read_only_behavior":"disabled","expected_error_state":"visible dataset import error; existing contract remains unchanged","e2e_spec":"dataset-xlsx-import.spec.ts"},
-  {"action_id":"dataset.import.confirm","workspace":"Data","canonical_outcome":"persisted file-backed DatasetContract with visible source provenance","required_preconditions":["selected supported file","non-empty target","task"],"read_only_behavior":"disabled","expected_error_state":"typed dataset import error; prior DatasetContract unchanged","e2e_spec":"dataset-xlsx-import.spec.ts"},
-  {"action_id":"generalization.declare","workspace":"Data","canonical_outcome":"GeneralizationContract","required_preconditions":["DatasetContract"],"read_only_behavior":"disabled","expected_error_state":"generalization contract error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"generalization.freeze","workspace":"Data","canonical_outcome":"frozen GeneralizationContract","required_preconditions":["lint-clean contract"],"read_only_behavior":"disabled","expected_error_state":"generalization freeze error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"fis.create","workspace":"Models","canonical_outcome":"editable FIS","required_preconditions":["DatasetContract"],"read_only_behavior":"disabled","expected_error_state":"FIS construction error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"fis.import","workspace":"Models","canonical_outcome":"imported FIS revision","required_preconditions":["supported MATLAB .fis"],"read_only_behavior":"disabled","expected_error_state":"FIS import error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"fis.save_revision","workspace":"Models","canonical_outcome":"persisted FIS semantic revision","required_preconditions":["valid FIS"],"read_only_behavior":"disabled","expected_error_state":"FIS validation error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"fis.export","workspace":"Models","canonical_outcome":"MATLAB .fis export","required_preconditions":["valid FIS"],"read_only_behavior":"available","expected_error_state":"FIS export error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"fis.evaluate","workspace":"Models","canonical_outcome":"exact FIS inference evidence","required_preconditions":["valid FIS inputs"],"read_only_behavior":"available","expected_error_state":"FIS inference error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"study.resume","workspace":"Training","canonical_outcome":"resumed persisted StudyJob","required_preconditions":["resumable StudyJob"],"read_only_behavior":"disabled","expected_error_state":"study recovery error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"study.cancel","workspace":"Training","canonical_outcome":"cancelled StudyJob","required_preconditions":["active StudyJob"],"read_only_behavior":"disabled","expected_error_state":"study cancellation error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"tree_path.trace","workspace":"Training","canonical_outcome":"TreePathEvidence","required_preconditions":["decision-tree run","finite sample"],"read_only_behavior":"disabled","expected_error_state":"tree trace error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"stability.analysis.create","workspace":"Stability Lab","canonical_outcome":"StudyStabilityAnalysis","required_preconditions":["TrainingStudy"],"read_only_behavior":"disabled","expected_error_state":"stability applicability error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"comparison.selected.create","workspace":"Evaluation","canonical_outcome":"AnalysisComparison","required_preconditions":["compatible selected runs"],"read_only_behavior":"disabled","expected_error_state":"comparison error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"explanation.cancel","workspace":"Evidence","canonical_outcome":"cancelled ExplanationJob","required_preconditions":["queued explanation job"],"read_only_behavior":"disabled","expected_error_state":"job cancellation error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"exhaustive.tree.run","workspace":"Evidence","canonical_outcome":"finite tree structural evidence","required_preconditions":["decision-tree run"],"read_only_behavior":"disabled","expected_error_state":"exhaustive evaluation error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"exhaustive.fis.run","workspace":"Evidence","canonical_outcome":"declared FIS grid evidence","required_preconditions":["FIS evaluation"],"read_only_behavior":"disabled","expected_error_state":"exhaustive evaluation error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"explanation.reproducibility.compare","workspace":"Evidence","canonical_outcome":"ExplanationReproducibilityAnalysis","required_preconditions":["four compatible explanations"],"read_only_behavior":"disabled","expected_error_state":"reproducibility error","e2e_spec":"action-inventory.spec.ts"},
-  {"action_id":"behavior.revision.compare","workspace":"Evidence","canonical_outcome":"BehaviorRevisionComparison","required_preconditions":["two results for the same requirement"],"read_only_behavior":"disabled","expected_error_state":"behavior comparison error","e2e_spec":"action-inventory.spec.ts"}
+  {
+    "action_id": "dataset.continue",
+    "workspace": "Data",
+    "canonical_outcome": "persist declared draft DatasetContract if changed, then open model choice without fitting or final-test access",
+    "required_preconditions": [
+      "valid dataset draft",
+      "writable project when saving"
+    ],
+    "read_only_behavior": "no dataset mutation",
+    "expected_error_state": "data errors keep editable draft visible",
+    "e2e_spec": "data-next-step.spec.ts"
+  },
+  {
+    "action_id": "models.open-data",
+    "workspace": "Models",
+    "canonical_outcome": "open Data to prepare missing DatasetContract without creating a model",
+    "required_preconditions": [
+      "open project"
+    ],
+    "read_only_behavior": "navigation only",
+    "expected_error_state": "dataset read errors remain visible",
+    "e2e_spec": "model-choice-navigation.spec.ts"
+  },
+  {
+    "action_id": "models.open-training",
+    "workspace": "Models",
+    "canonical_outcome": "open native model selection for saved DatasetContract without fitting",
+    "required_preconditions": [
+      "confirmed DatasetContract"
+    ],
+    "read_only_behavior": "navigation only; training remains disabled",
+    "expected_error_state": "unresolved DatasetContract blocks model creation",
+    "e2e_spec": "model-choice-navigation.spec.ts"
+  },
+  {
+    "action_id": "project.create",
+    "workspace": "Project",
+    "canonical_outcome": "persisted project session",
+    "required_preconditions": [
+      "valid path",
+      "project name"
+    ],
+    "read_only_behavior": "not applicable before opening",
+    "expected_error_state": "typed project error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "project.quickstart.data",
+    "workspace": "Project",
+    "canonical_outcome": "opens Data workspace as an optional first step without computation or test access",
+    "required_preconditions": [
+      "open project with no model or dataset"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "none; navigation only",
+    "e2e_spec": "project-lifecycle.spec.ts"
+  },
+  {
+    "action_id": "project.quickstart.training",
+    "workspace": "Project",
+    "canonical_outcome": "opens Training for a confirmed dataset without starting a fit or accessing the locked test split",
+    "required_preconditions": [
+      "open project with confirmed DatasetContract and no TrainingRun"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "none; navigation only",
+    "e2e_spec": "project-lifecycle.spec.ts"
+  },
+  {
+    "action_id": "project.quickstart.study",
+    "workspace": "Project",
+    "canonical_outcome": "opens saved TrainingStudy without starting a new fit",
+    "required_preconditions": [
+      "open project with persisted TrainingStudy"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "none; navigation only",
+    "e2e_spec": "project-lifecycle.spec.ts"
+  },
+  {
+    "action_id": "dataset.confirm",
+    "workspace": "Data",
+    "canonical_outcome": "persisted DatasetContract",
+    "required_preconditions": [
+      "tabular data",
+      "target",
+      "task"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "typed dataset error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "split.freeze",
+    "workspace": "Training",
+    "canonical_outcome": "persisted SplitContract",
+    "required_preconditions": [
+      "DatasetContract",
+      "declared split identity where required"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "split-contract error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "training.run",
+    "workspace": "Training",
+    "canonical_outcome": "persisted TrainingRun",
+    "required_preconditions": [
+      "DatasetContract",
+      "available adapter"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "typed runtime/training error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "training.catalog.retry",
+    "workspace": "Training",
+    "canonical_outcome": "reloaded model capability catalog without starting training",
+    "required_preconditions": [
+      "failed capability catalog request"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "visible catalog failure remains fail-closed",
+    "e2e_spec": "project-lifecycle.spec.ts"
+  },
+  {
+    "action_id": "study.start",
+    "workspace": "Training",
+    "canonical_outcome": "persisted StudyJob",
+    "required_preconditions": [
+      "DatasetContract",
+      "at least three seeds"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "typed study error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "evaluation.save",
+    "workspace": "Evaluation",
+    "canonical_outcome": "AnalysisEvaluation",
+    "required_preconditions": [
+      "TrainingRun"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "validation evidence error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "comparison.study.create",
+    "workspace": "Evaluation",
+    "canonical_outcome": "AnalysisComparison",
+    "required_preconditions": [
+      "TrainingStudy"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "comparison error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "calibration.fit",
+    "workspace": "Evaluation",
+    "canonical_outcome": "CalibrationTransform",
+    "required_preconditions": [
+      "binary validation evaluation"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "final-test firewall error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "threshold.select",
+    "workspace": "Evaluation",
+    "canonical_outcome": "DecisionThresholdPolicy",
+    "required_preconditions": [
+      "binary validation evaluation"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "final-test firewall error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "selective_policy.create",
+    "workspace": "Evaluation",
+    "canonical_outcome": "SelectivePredictionPolicy",
+    "required_preconditions": [
+      "validation threshold"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "policy provenance error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "slice.create",
+    "workspace": "Evaluation",
+    "canonical_outcome": "SliceAnalysis",
+    "required_preconditions": [
+      "DatasetContract",
+      "validation evaluation"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "slice definition error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "stability.freeze",
+    "workspace": "Stability Lab",
+    "canonical_outcome": "StabilityGatePolicy",
+    "required_preconditions": [
+      "validation StudyStabilityAnalysis"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "validation-only policy error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "final_test.execute",
+    "workspace": "Evaluation",
+    "canonical_outcome": "FinalTestEvaluation",
+    "required_preconditions": [
+      "validation evaluation",
+      "explicit confirmation"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "final-test firewall error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "explanation.generate",
+    "workspace": "Evidence",
+    "canonical_outcome": "ExplanationContract",
+    "required_preconditions": [
+      "run",
+      "applicable explainer"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "capability unavailable",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "explanation.check",
+    "workspace": "Evidence",
+    "canonical_outcome": "ExplanationCheck",
+    "required_preconditions": [
+      "ExplanationContract"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "check error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "behavior.run",
+    "workspace": "Evidence",
+    "canonical_outcome": "BehaviorSpec and result",
+    "required_preconditions": [
+      "revision-bound model or FIS"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "behavior requirement error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "condition_demo.run",
+    "workspace": "Evidence",
+    "canonical_outcome": "condition monitoring evidence",
+    "required_preconditions": [
+      "run",
+      "selective policy"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "policy required",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "assurance.create",
+    "workspace": "Evidence",
+    "canonical_outcome": "AssuranceCase",
+    "required_preconditions": [
+      "persisted project evidence"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "assurance error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "bundle.export",
+    "workspace": "Evidence",
+    "canonical_outcome": "VerificationBundle",
+    "required_preconditions": [
+      "AssuranceCase"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "assurance required",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "bundle.download",
+    "workspace": "Evidence",
+    "canonical_outcome": "verified VerificationBundle ZIP",
+    "required_preconditions": [
+      "persisted VerificationBundle"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "missing or corrupt archive",
+    "e2e_spec": "assurance-case.spec.ts"
+  },
+  {
+    "action_id": "project.open",
+    "workspace": "Project",
+    "canonical_outcome": "opened project session",
+    "required_preconditions": [
+      "existing project path"
+    ],
+    "read_only_behavior": "can open read-only",
+    "expected_error_state": "typed project error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "project.description.update",
+    "workspace": "Project",
+    "canonical_outcome": "persisted project metadata",
+    "required_preconditions": [
+      "open writable project"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "typed project error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "dataset.inspect",
+    "workspace": "Data",
+    "canonical_outcome": "dataset profile",
+    "required_preconditions": [
+      "tabular data"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "dataset parsing error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "dataset.import",
+    "workspace": "Data",
+    "canonical_outcome": "selected CSV/XLSX candidate; target and persisted contract require explicit confirmation",
+    "required_preconditions": [
+      "supported file",
+      "confirmed target and task"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "visible dataset import error; existing contract remains unchanged",
+    "e2e_spec": "dataset-xlsx-import.spec.ts"
+  },
+  {
+    "action_id": "dataset.import.confirm",
+    "workspace": "Data",
+    "canonical_outcome": "persisted file-backed DatasetContract with visible source provenance",
+    "required_preconditions": [
+      "selected supported file",
+      "non-empty target",
+      "task"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "typed dataset import error; prior DatasetContract unchanged",
+    "e2e_spec": "dataset-xlsx-import.spec.ts"
+  },
+  {
+    "action_id": "generalization.declare",
+    "workspace": "Data",
+    "canonical_outcome": "GeneralizationContract",
+    "required_preconditions": [
+      "DatasetContract"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "generalization contract error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "generalization.freeze",
+    "workspace": "Data",
+    "canonical_outcome": "frozen GeneralizationContract",
+    "required_preconditions": [
+      "lint-clean contract"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "generalization freeze error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "fis.create",
+    "workspace": "Models",
+    "canonical_outcome": "editable FIS",
+    "required_preconditions": [
+      "DatasetContract"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "FIS construction error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "fis.import",
+    "workspace": "Models",
+    "canonical_outcome": "imported FIS revision",
+    "required_preconditions": [
+      "supported MATLAB .fis"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "FIS import error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "fis.save_revision",
+    "workspace": "Models",
+    "canonical_outcome": "persisted FIS semantic revision",
+    "required_preconditions": [
+      "valid FIS"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "FIS validation error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "fis.export",
+    "workspace": "Models",
+    "canonical_outcome": "MATLAB .fis export",
+    "required_preconditions": [
+      "valid FIS"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "FIS export error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "fis.evaluate",
+    "workspace": "Models",
+    "canonical_outcome": "exact FIS inference evidence",
+    "required_preconditions": [
+      "valid FIS inputs"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "FIS inference error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "study.resume",
+    "workspace": "Training",
+    "canonical_outcome": "resumed persisted StudyJob",
+    "required_preconditions": [
+      "resumable StudyJob"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "study recovery error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "study.cancel",
+    "workspace": "Training",
+    "canonical_outcome": "cancelled StudyJob",
+    "required_preconditions": [
+      "active StudyJob"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "study cancellation error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "tree_path.trace",
+    "workspace": "Training",
+    "canonical_outcome": "TreePathEvidence",
+    "required_preconditions": [
+      "decision-tree run",
+      "finite sample"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "tree trace error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "stability.analysis.create",
+    "workspace": "Stability Lab",
+    "canonical_outcome": "StudyStabilityAnalysis",
+    "required_preconditions": [
+      "TrainingStudy"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "stability applicability error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "comparison.selected.create",
+    "workspace": "Evaluation",
+    "canonical_outcome": "AnalysisComparison",
+    "required_preconditions": [
+      "compatible selected runs"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "comparison error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "explanation.cancel",
+    "workspace": "Evidence",
+    "canonical_outcome": "cancelled ExplanationJob",
+    "required_preconditions": [
+      "queued explanation job"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "job cancellation error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "exhaustive.tree.run",
+    "workspace": "Evidence",
+    "canonical_outcome": "finite tree structural evidence",
+    "required_preconditions": [
+      "decision-tree run"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "exhaustive evaluation error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "exhaustive.fis.run",
+    "workspace": "Evidence",
+    "canonical_outcome": "declared FIS grid evidence",
+    "required_preconditions": [
+      "FIS evaluation"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "exhaustive evaluation error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "explanation.reproducibility.compare",
+    "workspace": "Evidence",
+    "canonical_outcome": "ExplanationReproducibilityAnalysis",
+    "required_preconditions": [
+      "four compatible explanations"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "reproducibility error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "behavior.revision.compare",
+    "workspace": "Evidence",
+    "canonical_outcome": "BehaviorRevisionComparison",
+    "required_preconditions": [
+      "two results for the same requirement"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "behavior comparison error",
+    "e2e_spec": "action-inventory.spec.ts"
+  },
+  {
+    "action_id": "expert_rules.save",
+    "workspace": "Evidence",
+    "canonical_outcome": "persists an immutable expert rule revision",
+    "required_preconditions": [
+      "native regression TrainingRun",
+      "writable project"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "conflicting rules are rejected before saving",
+    "e2e_spec": "strict-expert-rules.spec.ts"
+  },
+  {
+    "action_id": "expert_rules.fine_tune_epochs",
+    "workspace": "Evidence",
+    "canonical_outcome": "sets the requested maximum epoch count",
+    "required_preconditions": [
+      "native regression TrainingRun",
+      "writable project"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "invalid settings or changed dataset/split block training; retries preserve request ID and config",
+    "e2e_spec": "strict-expert-rules.spec.ts"
+  },
+  {
+    "action_id": "expert_rules.fine_tune_learning_rate",
+    "workspace": "Evidence",
+    "canonical_outcome": "sets the effective learning rate",
+    "required_preconditions": [
+      "native regression TrainingRun",
+      "writable project"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "invalid settings or changed dataset/split block training; retries preserve request ID and config",
+    "e2e_spec": "strict-expert-rules.spec.ts"
+  },
+  {
+    "action_id": "expert_rules.fine_tune_batch_size",
+    "workspace": "Evidence",
+    "canonical_outcome": "sets the effective batch size",
+    "required_preconditions": [
+      "native regression TrainingRun",
+      "writable project"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "invalid settings or changed dataset/split block training; retries preserve request ID and config",
+    "e2e_spec": "strict-expert-rules.spec.ts"
+  },
+  {
+    "action_id": "expert_rules.fine_tune_patience",
+    "workspace": "Evidence",
+    "canonical_outcome": "sets early stopping patience or disables it explicitly",
+    "required_preconditions": [
+      "native regression TrainingRun",
+      "writable project"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "invalid settings or changed dataset/split block training; retries preserve request ID and config",
+    "e2e_spec": "strict-expert-rules.spec.ts"
+  },
+  {
+    "action_id": "expert_rules.fine_tune_reset",
+    "workspace": "Evidence",
+    "canonical_outcome": "restores the selected version inherited settings without changing saved history",
+    "required_preconditions": [
+      "native regression TrainingRun",
+      "writable project"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "invalid settings or changed dataset/split block training; retries preserve request ID and config",
+    "e2e_spec": "strict-expert-rules.spec.ts"
+  },
+  {
+    "action_id": "expert_rules.fine_tune",
+    "workspace": "Evidence",
+    "canonical_outcome": "persists warm-start revision from explicit root or exact saved UUID with effective requested settings and inherited bounds (possibly empty)",
+    "required_preconditions": [
+      "native regression TrainingRun",
+      "writable project"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "invalid settings or changed dataset/split block training; retries preserve request ID and config",
+    "e2e_spec": "strict-expert-rules.spec.ts"
+  },
+  {
+    "action_id": "expert_rules.select_revision",
+    "workspace": "Evidence",
+    "canonical_outcome": "Select the explicit original model or a saved expert UUID, including schema 2 empty-bound continuations",
+    "required_preconditions": [
+      "native regression TrainingRun",
+      "hydrated history"
+    ],
+    "read_only_behavior": "enabled",
+    "expected_error_state": "unresolved or unavailable selector is not treated as root",
+    "e2e_spec": "root-continuation.spec.ts"
+  },
+  {
+    "action_id": "expert_rules.inference",
+    "workspace": "Evidence",
+    "canonical_outcome": "Calculate one exact selected-model forecast without saving or fitting in a read-only session",
+    "required_preconditions": [
+      "native regression TrainingRun",
+      "read-only project",
+      "explicit model selection",
+      "finite raw inputs"
+    ],
+    "read_only_behavior": "enabled",
+    "expected_error_state": "invalid or misbound input/revision blocks the preview",
+    "e2e_spec": "root-continuation.spec.ts"
+  },
+  {
+    "action_id": "expert_rules.predict",
+    "workspace": "Evidence",
+    "canonical_outcome": "persists raw inputs, the base and constrained forecast, and matched rule IDs",
+    "required_preconditions": [
+      "native regression TrainingRun",
+      "writable project"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "invalid inputs or revision prevent saving",
+    "e2e_spec": "strict-expert-rules.spec.ts"
+  },
+  {
+    "action_id": "expert_rules.batch",
+    "workspace": "Evidence",
+    "canonical_outcome": "Persist one bounded CSV forecast for an explicit model revision",
+    "required_preconditions": [
+      "native regression TrainingRun",
+      "writable project"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "invalid inputs or revision prevent saving",
+    "e2e_spec": "strict-expert-rules.spec.ts"
+  },
+  {
+    "action_id": "expert_rules.validation",
+    "workspace": "Evidence",
+    "canonical_outcome": "Persist raw/final comparison on original VALIDATION",
+    "required_preconditions": [
+      "native regression TrainingRun",
+      "writable project"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "invalid inputs or revision prevent saving",
+    "e2e_spec": "strict-expert-rules.spec.ts"
+  },
+  {
+    "action_id": "expert_rules.batch_export",
+    "workspace": "Evidence",
+    "canonical_outcome": "Download verified batch forecast CSV",
+    "required_preconditions": [
+      "native regression TrainingRun",
+      "writable project"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "invalid inputs or revision prevent saving",
+    "e2e_spec": "strict-expert-rules.spec.ts"
+  },
+  {
+    "action_id": "expert_rules.package_export",
+    "workspace": "Evidence",
+    "canonical_outcome": "Download opaque model dependencies with checksums and explicit selected revision",
+    "required_preconditions": [
+      "native regression TrainingRun",
+      "writable project"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "invalid inputs or revision prevent saving",
+    "e2e_spec": "strict-expert-rules.spec.ts"
+  },
+  {
+    "action_id": "expert_rules.package_verify",
+    "workspace": "Evidence",
+    "canonical_outcome": "Verify transport checksums and bindings without executing model bytes",
+    "required_preconditions": [
+      "native regression TrainingRun",
+      "writable project"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "invalid inputs or revision prevent saving",
+    "e2e_spec": "strict-expert-rules.spec.ts"
+  },
+  {
+    "action_id": "expert_rules.native_rules_export",
+    "workspace": "Evidence",
+    "canonical_outcome": "Download the exact verified native inspector JSON for the selected saved model version",
+    "required_preconditions": [
+      "native regression TrainingRun",
+      "matching model and preprocessing SHA-256",
+      "loaded native rule snapshot"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "No export before valid current snapshot; mismatched or missing revision is rejected",
+    "e2e_spec": "strict-expert-rules.spec.ts"
+  },
+  {
+    "action_id": "expert_rules.compare_baseline",
+    "workspace": "Evidence",
+    "canonical_outcome": "Select the exact baseline saved expert revision",
+    "required_preconditions": [
+      "native regression TrainingRun",
+      "saved expert revisions from one source run"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "Missing or incompatible revision rejects comparison; stale result is not shown",
+    "e2e_spec": "strict-expert-rules.spec.ts"
+  },
+  {
+    "action_id": "expert_rules.compare_candidate",
+    "workspace": "Evidence",
+    "canonical_outcome": "Select the exact candidate saved expert revision",
+    "required_preconditions": [
+      "native regression TrainingRun",
+      "saved expert revisions from one source run"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "Missing or incompatible revision rejects comparison; stale result is not shown",
+    "e2e_spec": "strict-expert-rules.spec.ts"
+  },
+  {
+    "action_id": "expert_rules.compare_versions",
+    "workspace": "Evidence",
+    "canonical_outcome": "Compare two explicitly selected saved revisions without writing project evidence",
+    "required_preconditions": [
+      "native regression TrainingRun",
+      "saved expert revisions from one source run"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "Missing or incompatible revision rejects comparison; stale result is not shown",
+    "e2e_spec": "strict-expert-rules.spec.ts"
+  },
+  {
+    "action_id": "expert_rules.history_job_id",
+    "workspace": "Evidence",
+    "canonical_outcome": "Enter the exact saved fine-tuning job ID for this run",
+    "required_preconditions": [
+      "native regression TrainingRun",
+      "saved fine-tuning job ID"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "Reject invalid receipt or unavailable job; ignore stale response",
+    "e2e_spec": "root-continuation.spec.ts"
+  },
+  {
+    "action_id": "expert_rules.inspect_job",
+    "workspace": "Evidence",
+    "canonical_outcome": "Read the saved training status and epoch history by job ID",
+    "required_preconditions": [
+      "native regression TrainingRun",
+      "saved fine-tuning job ID"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "Reject invalid receipt or unavailable job; ignore stale response",
+    "e2e_spec": "root-continuation.spec.ts"
+  },
+  {
+    "action_id": "native_edit.open",
+    "workspace": "Evidence",
+    "canonical_outcome": "Open the native scalar parameter specification of the exact selected version",
+    "required_preconditions": [
+      "native scalar regression TrainingRun",
+      "explicit original or saved revision"
+    ],
+    "read_only_behavior": "available; in-memory preview only",
+    "expected_error_state": "Reject inconsistent artifact, stale binding or invalid edit; retain corrective editing",
+    "e2e_spec": "native-parameter-preview.spec.ts"
+  },
+  {
+    "action_id": "native_edit.tensor",
+    "workspace": "Evidence",
+    "canonical_outcome": "Select one allowlisted tensor",
+    "required_preconditions": [
+      "native scalar regression TrainingRun",
+      "explicit original or saved revision"
+    ],
+    "read_only_behavior": "available; in-memory preview only",
+    "expected_error_state": "Reject inconsistent artifact, stale binding or invalid edit; retain corrective editing",
+    "e2e_spec": "native-parameter-preview.spec.ts"
+  },
+  {
+    "action_id": "native_edit.index",
+    "workspace": "Evidence",
+    "canonical_outcome": "Select one indexed scalar of that tensor",
+    "required_preconditions": [
+      "native scalar regression TrainingRun",
+      "explicit original or saved revision"
+    ],
+    "read_only_behavior": "available; in-memory preview only",
+    "expected_error_state": "Reject inconsistent artifact, stale binding or invalid edit; retain corrective editing",
+    "e2e_spec": "native-parameter-preview.spec.ts"
+  },
+  {
+    "action_id": "native_edit.value",
+    "workspace": "Evidence",
+    "canonical_outcome": "Enter a decimal string for the raw scalar",
+    "required_preconditions": [
+      "native scalar regression TrainingRun",
+      "explicit original or saved revision"
+    ],
+    "read_only_behavior": "available; in-memory preview only",
+    "expected_error_state": "Reject inconsistent artifact, stale binding or invalid edit; retain corrective editing",
+    "e2e_spec": "native-parameter-preview.spec.ts"
+  },
+  {
+    "action_id": "native_edit.add",
+    "workspace": "Evidence",
+    "canonical_outcome": "Set or replace one local draft edit",
+    "required_preconditions": [
+      "native scalar regression TrainingRun",
+      "explicit original or saved revision"
+    ],
+    "read_only_behavior": "available; in-memory preview only",
+    "expected_error_state": "Reject inconsistent artifact, stale binding or invalid edit; retain corrective editing",
+    "e2e_spec": "native-parameter-preview.spec.ts"
+  },
+  {
+    "action_id": "native_edit.remove",
+    "workspace": "Evidence",
+    "canonical_outcome": "Remove the selected edit from the local draft",
+    "required_preconditions": [
+      "native scalar regression TrainingRun",
+      "explicit original or saved revision"
+    ],
+    "read_only_behavior": "available; in-memory preview only",
+    "expected_error_state": "Reject inconsistent artifact, stale binding or invalid edit; retain corrective editing",
+    "e2e_spec": "native-parameter-preview.spec.ts"
+  },
+  {
+    "action_id": "native_edit.preview",
+    "workspace": "Evidence",
+    "canonical_outcome": "Validate exact source binding, indices and raw edits without project writes",
+    "required_preconditions": [
+      "native scalar regression TrainingRun",
+      "explicit original or saved revision"
+    ],
+    "read_only_behavior": "available; in-memory preview only",
+    "expected_error_state": "Reject inconsistent artifact, stale binding or invalid edit; retain corrective editing",
+    "e2e_spec": "native-parameter-preview.spec.ts"
+  },
+  {
+    "action_id": "native_edit.nearest",
+    "workspace": "Evidence",
+    "canonical_outcome": "Explicitly accept a decimal to replace one rejected raw value; preview again",
+    "required_preconditions": [
+      "exact native selection",
+      "rounding suggestion"
+    ],
+    "read_only_behavior": "available in local draft",
+    "expected_error_state": "Reject stale or uncertain request",
+    "e2e_spec": "native-edit-demo.spec.ts"
+  },
+  {
+    "action_id": "native_edit.commit",
+    "workspace": "Evidence",
+    "canonical_outcome": "Save the verified draft as a separate immutable version",
+    "required_preconditions": [
+      "exact native selection",
+      "validated changing preview"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "Reject stale or uncertain request",
+    "e2e_spec": "native-edit-demo.spec.ts"
+  },
+  {
+    "action_id": "init.catalog",
+    "workspace": "Training",
+    "canonical_outcome": "Load editable Gaussian catalog",
+    "required_preconditions": [
+      "bound native numeric training context"
+    ],
+    "read_only_behavior": "read only for catalog and preview",
+    "expected_error_state": "keep the binding scoped to the selected inputs",
+    "e2e_spec": "native-initialization-demo.spec.ts"
+  },
+  {
+    "action_id": "init.select",
+    "workspace": "Training",
+    "canonical_outcome": "Select a named input term",
+    "required_preconditions": [
+      "bound native numeric training context"
+    ],
+    "read_only_behavior": "read only for catalog and preview",
+    "expected_error_state": "keep the binding scoped to the selected inputs",
+    "e2e_spec": "native-initialization-demo.spec.ts"
+  },
+  {
+    "action_id": "init.value",
+    "workspace": "Training",
+    "canonical_outcome": "Enter exact decimal",
+    "required_preconditions": [
+      "bound native numeric training context"
+    ],
+    "read_only_behavior": "read only for catalog and preview",
+    "expected_error_state": "keep the binding scoped to the selected inputs",
+    "e2e_spec": "native-initialization-demo.spec.ts"
+  },
+  {
+    "action_id": "init.set",
+    "workspace": "Training",
+    "canonical_outcome": "Place the value in the draft",
+    "required_preconditions": [
+      "bound native numeric training context"
+    ],
+    "read_only_behavior": "read only for catalog and preview",
+    "expected_error_state": "keep the binding scoped to the selected inputs",
+    "e2e_spec": "native-initialization-demo.spec.ts"
+  },
+  {
+    "action_id": "init.preview",
+    "workspace": "Training",
+    "canonical_outcome": "Inspect the exact edit",
+    "required_preconditions": [
+      "bound native numeric training context"
+    ],
+    "read_only_behavior": "read only for catalog and preview",
+    "expected_error_state": "keep the binding scoped to the selected inputs",
+    "e2e_spec": "native-initialization-demo.spec.ts"
+  },
+  {
+    "action_id": "init.nearest",
+    "workspace": "Training",
+    "canonical_outcome": "Explicitly accept nearest float32",
+    "required_preconditions": [
+      "bound native numeric training context"
+    ],
+    "read_only_behavior": "read only for catalog and preview",
+    "expected_error_state": "keep the binding scoped to the selected inputs",
+    "e2e_spec": "native-initialization-demo.spec.ts"
+  },
+  {
+    "action_id": "init.commit",
+    "workspace": "Training",
+    "canonical_outcome": "Save immutable initialization",
+    "required_preconditions": [
+      "bound native numeric training context"
+    ],
+    "read_only_behavior": "read only for catalog and preview",
+    "expected_error_state": "keep the binding scoped to the selected inputs",
+    "e2e_spec": "native-initialization-demo.spec.ts"
+  },
+  {
+    "action_id": "init.fit",
+    "workspace": "Training",
+    "canonical_outcome": "Fit from selected exact weights",
+    "required_preconditions": [
+      "bound native numeric training context"
+    ],
+    "read_only_behavior": "read only for catalog and preview",
+    "expected_error_state": "keep the binding scoped to the selected inputs",
+    "e2e_spec": "native-initialization-demo.spec.ts"
+  },
+  {
+    "action_id": "init.retry",
+    "workspace": "Training",
+    "canonical_outcome": "Retry same request ID",
+    "required_preconditions": [
+      "unresolved frozen initialization request for the open project"
+    ],
+    "read_only_behavior": "monitor available; mutation disabled",
+    "expected_error_state": "keep exact payload and guard until authoritative terminal status",
+    "e2e_spec": "native-initialization-demo.spec.ts"
+  },
+  {
+    "action_id": "init.cancel",
+    "workspace": "Training",
+    "canonical_outcome": "Request cancellation before model publication",
+    "required_preconditions": [
+      "unresolved frozen initialization request for the open project"
+    ],
+    "read_only_behavior": "monitor available; mutation disabled",
+    "expected_error_state": "keep exact payload and guard until authoritative terminal status",
+    "e2e_spec": "native-initialization-demo.spec.ts"
+  },
+  {
+    "action_id": "init.saved",
+    "workspace": "Training",
+    "canonical_outcome": "Select one compatible saved initialization artifact",
+    "required_preconditions": [
+      "persisted compatible initialization"
+    ],
+    "read_only_behavior": "selection and inspection only",
+    "expected_error_state": "mismatched initialization is not selectable",
+    "e2e_spec": "native-initialization-demo.spec.ts"
+  }
 ]

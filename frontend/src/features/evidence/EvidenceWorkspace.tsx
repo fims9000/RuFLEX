@@ -33,6 +33,7 @@ import { StudioTheme } from "../../design/tokens";
 import { ui, uiLanguage } from "../../design/language";
 import { BehaviorResultSummary, behaviorName as readableBehaviorName, behaviorKindLabel } from "./BehaviorResultSummary";
 import { TraceWorkspace } from "../modelbuild/TraceWorkspace";
+import { StrictExpertRules } from "./StrictExpertRules";
 import { BehaviorCounterexample } from "./BehaviorCounterexample";
 import { BehaviorExactTrace } from "./BehaviorExactTrace";
 import { frozenOrdinalCodes } from "../training/frozenOrdinalCodes";
@@ -1129,6 +1130,9 @@ export function EvidenceWorkspace({
           {explanation && <StatusBadge tone="warning">{ui("POST-HOC ATTRIBUTION", "ОБЪЯСНЕНИЕ")}</StatusBadge>}
         </div>
       </div>
+
+      {project && run?.model_kind === "flat_neuro_fuzzy" && run.task === "regression" &&
+        <StrictExpertRules key={`${project.session_id}:${run.run_id}`} project={project} run={run} />}
 
       {treeEvidenceHydrationStatus === "loading" && <p role="status">{ui("Checking saved structural trace…", "Проверка сохранённой трассы…")}</p>}
       {treeEvidenceHydrationStatus === "none" && !explanation && <p className="property-description" data-testid="tree-evidence-empty">{ui("No saved structural tree trace is available for this project.", "Сохранённой трассы дерева пока нет.")}</p>}

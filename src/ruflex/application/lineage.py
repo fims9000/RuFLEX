@@ -206,6 +206,14 @@ def build_project_lineage(project_root: Path) -> LineageGraph:
                 if dataset_node and run.dataset_fingerprint and contract is not None and run.dataset_fingerprint == contract.dataset_fingerprint:
                     add_edge(dataset_node, preprocessing_node, "fit_on_train_partition")
             add_edge(preprocessing_node, node, "preprocessed_for")
+        if run.initialization_artifact_sha256:
+            initial = add_node(LineageNode(
+                id=_node_id("initialization", run.initialization_artifact_sha256), kind="native_initialization",
+                label="Начальные параметры Гаусса", target="PROJECT",
+                object_id=run.initialization_artifact_sha256, status="FROZEN",
+            ))
+            add_edge(preprocessing_nodes.get(run.preprocessing_artifact_sha256), initial, "coordinates_for")
+            add_edge(initial, node, "initializes")
         if run.transform_pipeline_id is not None:
             try:
                 pipeline = load_transform_pipeline_contract(root, run.transform_pipeline_id)
@@ -546,4 +554,53 @@ def build_project_lineage(project_root: Path) -> LineageGraph:
             except ValueError:
                 pass
 
+    from ruflex.application.strict_expert_rules import expert_history, _root as expert_root
+    from ruflex.application.expert_batches import load_expert_batch
+    from ruflex.domain.expert_batch import ExpertBatch
+    for run in runs:
+        directory = expert_root(root, run.run_id)
+        if not directory.exists():
+            continue
+        try:
+            history = expert_history(root, run.run_id)
+        except (OSError, ValueError, RuntimeError):
+            continue  # Integrity diagnostics retain the exact failure.
+        revision_nodes = {}
+        for revision in history['revisions']:
+            bindings = {'run_id': str(run.run_id), 'revision_id': str(revision.revision_id)}
+            node = add_node(LineageNode(
+                id=_node_id('expert-revision', revision.revision_id), kind='expert_revision',
+                label=('Правка параметров · ' if revision.schema_version == 3 else
+                       'Версия дообучения без границ · ' if revision.schema_version == 2 else
+                       'Экспертная версия · ') + str(revision.revision_id)[:8],
+                detail=f'{len(revision.rules)} rules · model {revision.model_sha256[:12]}',
+                target='EVIDENCE', object_id=str(revision.revision_id), status='PERSISTED', bindings=bindings))
+            revision_nodes[revision.revision_id] = node
+            artifact = add_node(LineageNode(
+                id=_node_id('expert-artifact', revision.revision_id), kind='expert_model_artifact',
+                label=('Модель с правкой параметров' if revision.schema_version == 3 else
+                       'Артефакт версии дообучения' if revision.schema_version == 2 else
+                       'Артефакт экспертной версии'), detail='SHA-256 ' + revision.model_sha256,
+                target='EVIDENCE', object_id=revision.model_sha256, status='FROZEN', bindings=bindings))
+            add_edge(artifact, node, 'model_for')
+            add_edge(run_nodes.get(run.run_id), node, 'source_run_for')
+            add_edge(preprocessing_nodes.get(revision.preprocessing_sha256), node, 'preprocessing_for')
+        for revision in history['revisions']:
+            parent_node = (run_nodes.get(run.run_id) if revision.schema_version in (2, 3) and revision.parent_revision_id is None
+                           else revision_nodes.get(revision.parent_revision_id))
+            add_edge(parent_node, revision_nodes[revision.revision_id], 'parent_of')
+        for candidate in _json_models(directory / 'batches', ExpertBatch):
+            try:
+                batch = load_expert_batch(root, run.run_id, candidate.batch_id)
+            except (OSError, ValueError, RuntimeError):
+                continue
+            bindings = {'run_id': str(run.run_id), 'batch_id': str(batch.batch_id),
+                        'revision_id': str(batch.revision_id) if batch.revision_id else ''}
+            node = add_node(LineageNode(
+                id=_node_id('expert-batch', batch.batch_id), kind='expert_batch',
+                label=('Прогноз CSV' if batch.kind == 'csv' else 'Сравнение VALIDATION') + ' · ' + str(batch.batch_id)[:8],
+                detail=f'{len(batch.inputs)} rows · model {batch.model_sha256[:12]}', target='EVIDENCE',
+                object_id=str(batch.batch_id), status='PERSISTED', bindings=bindings))
+            add_edge(revision_nodes.get(batch.revision_id) if batch.revision_id else run_nodes.get(run.run_id),
+                     node, 'forecast_version_for')
     return LineageGraph(nodes=list(nodes.values()), edges=list(edges.values()))

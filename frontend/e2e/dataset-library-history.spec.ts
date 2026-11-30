@@ -112,9 +112,9 @@ test("equipment has ten features and real TreeSHAP and permutation SHAP", async 
   for (const [key, label] of [["tree_shap", "TreeSHAP · деревья"], ["shap", "SHAP · перестановки"]]) {
     await page.getByRole("button", { name: label, exact: true }).click();
     await page.locator('[data-ruflex-action="explanation.generate"]').click();
+    await expect(page.getByTestId("explanation-job")).toContainText("Объяснение сохранено", { timeout: 30_000 });
     await expect(page.getByTestId("explanation-attribution-chart")).toBeVisible();
     await expect(page.getByTestId("explanation-attribution-chart").locator(".attribution-chart-row")).toHaveCount(8);
-    await expect(page.getByTestId("explanation-job")).toContainText("Объяснение сохранено", { timeout: 30_000 });
     await expect(page.getByText("Ниже сохранён результат другого метода.", { exact: false })).toHaveCount(0);
     await expect.poll(async () => {
       const result = await page.request.get(`http://127.0.0.1:8010/api/projects/${session}/evidence/explanations/latest`);

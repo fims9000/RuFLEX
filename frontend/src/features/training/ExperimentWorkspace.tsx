@@ -9,6 +9,8 @@ import { StabilityLab } from "./StabilityLab";
 import { formatEvidenceNumber } from "./formatEvidenceNumber";
 import { frozenOrdinalCodes } from "./frozenOrdinalCodes";
 import { trainingRunMatchesRecovery } from "./trainingRecovery";
+import { NativeInitialization } from "./NativeInitialization";
+import { useInitializedFit } from "./useInitializedFit";
 
 const NATIVE_ONE_SHOT_ADAPTERS = new Set(["native_linear", "native_decision_tree", "native_random_forest", "native_gradient_boosting"]);
 const MODEL_NAMES_RU: Record<string, string> = {
@@ -306,6 +308,8 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
   const [pendingStudyRequest, setPendingStudyRequest] = useState<Parameters<typeof studioApi.startStudyJob>[1] | null>(null);
   const pendingStudyRequestRef = useRef<Parameters<typeof studioApi.startStudyJob>[1] | null>(null);
   const [running, setRunning] = useState(false);
+  const initializedFit = useInitializedFit(project.session_id, project.project_id, project.read_only, onRun);
+  const initialFitActive = initializedFit.active;
   const singleTrainingInFlightRef = useRef(false);
   const studyStartInFlightRef = useRef(false);
   const studyResumeInFlightRef = useRef(false);
@@ -598,7 +602,7 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
 
   async function train() {
     if (!canStartTraining) return;
-    if (singleTrainingInFlightRef.current || studyStartInFlightRef.current || splitContractMutationInFlightRef.current || running || splitContractRecovery || trainingRecovery) return;
+    if (initializedFit.isBlocked() || singleTrainingInFlightRef.current || studyStartInFlightRef.current || splitContractMutationInFlightRef.current || running || splitContractRecovery || trainingRecovery) return;
     if (!studyJobStateResolved) {
       setError("Resolve saved Study job status before starting a single TrainingRun.");
       return;
@@ -668,6 +672,7 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
     } finally { setRecoveringTraining(false); }
   }
   async function explicitlyRepeatTraining() {
+    if (initializedFit.isBlocked()) return;
     if (!canStartTraining) return;
     const pending = trainingRecovery;
     if (!pending?.notFound || project.read_only || running || singleTrainingInFlightRef.current || studyStartInFlightRef.current || splitContractMutationInFlightRef.current || !studyJobStateResolved || activeStudyJob) return;
@@ -750,6 +755,7 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
     } finally { splitContractMutationInFlightRef.current = false; setSplitContractMutationInFlight(false); setRecoveringSplitContract(false); setRunning(false); }
   }
   async function trainStudy() {
+    if (initializedFit.isBlocked()) return;
     if (!canStartTraining) return;
     if (studyStartInFlightRef.current || singleTrainingInFlightRef.current || splitContractMutationInFlightRef.current || running || splitContractRecovery || trainingRecovery) return;
     const pendingRequest = pendingStudyRequestRef.current;
@@ -892,6 +898,7 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
     finally { studyCancelInFlightRef.current = false; setCancellingStudy(false); }
   }
   async function resumeStudy() {
+    if (initializedFit.isBlocked()) return;
     if (!canStartTraining) return;
     if (studyResumeInFlightRef.current || !studyJob || !["QUEUED", "RUNNING"].includes(studyJob.status)) return;
     studyResumeInFlightRef.current = true;
@@ -912,6 +919,7 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
   }
 
   if (datasetHydrationStatus !== "available" || !dataset) return <section className="feature-workspace">
+    {initializedFit.monitor}
     {datasetHydrationStatus === "loading" || datasetHydrationStatus === "idle" ? <div role="status">{datasetHydrationStatus === "loading" ? ui("Loading the persisted DatasetContract before enabling training…", "Загрузка сохранённых данных…") : ui("Dataset state has not been checked.", "Данные ещё не проверены.")}</div> : datasetHydrationStatus === "error" ? <div className="error" role="alert"><strong>{ui("Could not restore the persisted DatasetContract.", "Не удалось загрузить сохранённые данные.")}</strong><p>{datasetHydrationError ?? ui("No empty-dataset state is inferred from this failure. Training is paused.", "Обучение приостановлено.")}</p><Button view="outlined" onClick={onRetryDatasetHydration}>{ui("Retry dataset check", "Повторить проверку")}</Button>{run && <p>{ui(`Saved run ${run.run_id.slice(0, 12)} remains loaded; its validation metrics are retained while dataset-dependent actions are paused.`, `Запуск ${run.run_id.slice(0, 12)} сохранён, но действия с данными приостановлены.`)}</p>}</div> : <EmptyState title={ui("No confirmed dataset", "Нет подтверждённых данных")}>{ui("Confirm a DatasetContract in Data before training a model.", "Сначала сохраните набор в разделе «Данные».")}</EmptyState>}
   </section>;
 
@@ -931,6 +939,7 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
     <div className="training-grid">
       <section className="training-config-panel">
         <h3>{ui("Protocol", "Настройки запуска")}</h3>
+        {initializedFit.monitor}
         {studyHydrationStatus === "loading" && <p role="status">Checking for a saved TrainingStudy…</p>}
         {studyHydrationStatus === "idle" && <p role="status">Saved TrainingStudy status has not been checked.</p>}
         {studyHydrationStatus === "error" && <div className="error" role="alert"><strong>Could not restore saved TrainingStudy.</strong> {studyHydrationError ?? "No empty Study state is inferred from this failure."} <Button view="outlined" size="s" onClick={onRetryStudyHydration}>Retry Study check</Button></div>}
@@ -948,8 +957,18 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
           {run && <><dt>{ui("Saved run scaling", "Нормализация запуска")}</dt><dd>{String(run.normalization?.mode ?? "unknown")}</dd></>}
         </dl></details>
         <label className="field-label">{ui("Model", "Модель")}<select aria-label={ui("Training model", "Модель для обучения")} value={modelKind} disabled={running || project.read_only || !compatibleModels.length} onChange={(event) => setModelKind(event.target.value)}>{compatibleModels.map((entry) => <option key={entry.key} value={firstModelKindForTask(entry, datasetTask!)}>{ui(entry.display_name, MODEL_NAMES_RU[entry.key] ? modelNameRu(entry.key, datasetTask) : entry.display_name)}</option>)}</select></label>
-        {trainingRecovery && <div className="error" role="alert" data-testid="training-run-recovery"><strong>Training response is uncertain; no second fit was started.</strong><p>{trainingRecovery.error}</p><Button view="outlined" disabled={recoveringTraining} onClick={recoverTrainingRun}>Retry exact TrainingRun lookup</Button>{trainingRecovery.notFound && <Button view="outlined" disabled={!canStartTraining || recoveringTraining || running || project.read_only || !studyJobStateResolved || activeStudyJob} onClick={explicitlyRepeatTraining}>Explicitly start a new fit with these settings</Button>}</div>}
-        <Button view="action" disabled={!canStartTraining || running || !!trainingRecovery || !!splitContractRecovery || !studyJobStateResolved || activeStudyJob || seed === null || splitSeed === null || !splitSelectionMatchesFrozenContract || project.read_only || splitEvidenceStatus !== "loaded" || catalogStatus !== "loaded" || !selectedModel || parameterErrors.length > 0} onClick={train} data-ruflex-action="training.run">{running ? ui("Training…", "Обучение…") : ui("Run real training", "Обучить модель")}</Button>
+        {trainingRecovery && <div className="error" role="alert" data-testid="training-run-recovery"><strong>Training response is uncertain; no second fit was started.</strong><p>{trainingRecovery.error}</p><Button view="outlined" disabled={recoveringTraining} onClick={recoverTrainingRun}>Retry exact TrainingRun lookup</Button>{trainingRecovery.notFound && <Button view="outlined" disabled={!canStartTraining || initialFitActive || recoveringTraining || running || project.read_only || !studyJobStateResolved || activeStudyJob} onClick={explicitlyRepeatTraining}>Explicitly start a new fit with these settings</Button>}</div>}
+        <Button view="action" disabled={!canStartTraining || initialFitActive || running || !!trainingRecovery || !!splitContractRecovery || !studyJobStateResolved || activeStudyJob || seed === null || splitSeed === null || !splitSelectionMatchesFrozenContract || project.read_only || splitEvidenceStatus !== "loaded" || catalogStatus !== "loaded" || !selectedModel || parameterErrors.length > 0} onClick={train} data-ruflex-action="training.run">{running ? ui("Training…", "Обучение…") : ui("Run real training", "Обучить модель")}</Button>
+        {trainingModelKind === "flat_neuro_fuzzy" && selectedModel?.provider === "ruflex.builtin" &&
+          dataset.contract.task === "regression" && splitContract && splitSelectionMatchesFrozenContract && seed !== null &&
+          <NativeInitialization
+            key={JSON.stringify([project.session_id,dataset.contract.dataset_fingerprint,splitContract.split_id,seed,normalization,maxRules])}
+            storage={`ruflex:init:${project.project_id}:${dataset.contract.dataset_fingerprint}:${splitContract.split_id}:${seed}:${normalization}:${maxRules}`}
+            session={project.session_id} readOnly={project.read_only}
+            settings={{split_contract_id:splitContract.split_id,split_seed:splitContract.split_seed,training_seed:seed,normalization,max_rules:maxRules}}
+            fitSettings={{max_epochs:maxEpochs,learning_rate:learningRate,batch_size:batchSize,patience,rigor_profile:rigorProfile}}
+            canFit={canStartTraining && !running && !trainingRecovery && !splitContractRecovery &&
+              studyJobStateResolved && !activeStudyJob && !parameterErrors.length} start={initializedFit.start} active={initialFitActive} />}
         {parameterErrors.length > 0 && <div className="error" role="alert">Review model settings before training: {parameterErrors.join(" ")}</div>}
         {catalogStatus === "loading" && <p role="status">Checking available model adapters for this task…</p>}
         {catalogStatus === "error" && <div className="error" role="alert"><strong>Could not check available models.</strong> {catalogError} <Button view="outlined" size="s" onClick={() => setCatalogReload((current) => current + 1)} data-ruflex-action="training.catalog.retry">Retry model check</Button></div>}
@@ -989,7 +1008,7 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
           {uiLanguage === "en" ? <><p><strong>Run real training</strong> creates one fitted TrainingRun. Its training seed controls model fitting; the split seed controls row membership, even before an explicit SplitContract is saved.</p><p><strong>Run multi-seed study</strong> executes the distinct seeds listed above under the selected randomness protocol and preserves the per-seed results as a TrainingStudy. It requires at least three seeds.</p><p>For a fixed-split Study, listed seeds control fitting and the Split seed field is fixed. For split variability, listed seeds control row membership and the Single-run training seed field supplies the fixed training seed. Combined variability uses each listed seed for both.</p><p>Both paths use the declared training/validation workflow; opening this screen or changing settings does not start computation or unlock the test split.</p></> : <p>Один запуск или эксперимент от трёх seed. Seed обучения меняет модель, seed разбиения — состав выборок. Финальный тест не откроется автоматически.</p>}
         </section>
         <p id="study-seeds-help" className={studySeedValidation.error ? "error" : "property-description"} role={studySeedValidation.error ? "alert" : undefined}>{studySeedValidation.error ?? ui("Enter 3–32 distinct whole-number seeds from 0 to 4294967295, separated by commas.", "Для эксперимента: от 3 до 32 разных seed через запятую.")}</p>
-        <Button view="outlined" disabled={!canStartTraining || running || project.read_only || (!pendingStudyRequest && (!!(studyJob && ["QUEUED", "RUNNING"].includes(studyJob.status)) || !!trainingRecovery || !!splitContractRecovery || !studySplitReady || splitEvidenceStatus !== "loaded" || catalogStatus !== "loaded" || !selectedModel || Boolean(studySeedValidation.error) || parameterErrors.length > 0 || (studyHydrationStatus !== "none" && studyHydrationStatus !== "available") || studyJobsStatus !== "loaded" || executionBackendStatus !== "loaded" || !executionBackends.some((backend) => backend.identity.key === executionBackendKey)))} onClick={trainStudy} data-ruflex-action="study.start">{running ? ui("Training…", "Обучение…") : pendingStudyRequest ? ui("Retry same Study request", "Повторить запрос эксперимента") : ui("Run multi-seed study", "Запустить эксперимент")}</Button>
+        <Button view="outlined" disabled={!canStartTraining || initialFitActive || running || project.read_only || (!pendingStudyRequest && (!!(studyJob && ["QUEUED", "RUNNING"].includes(studyJob.status)) || !!trainingRecovery || !!splitContractRecovery || !studySplitReady || splitEvidenceStatus !== "loaded" || catalogStatus !== "loaded" || !selectedModel || Boolean(studySeedValidation.error) || parameterErrors.length > 0 || (studyHydrationStatus !== "none" && studyHydrationStatus !== "available") || studyJobsStatus !== "loaded" || executionBackendStatus !== "loaded" || !executionBackends.some((backend) => backend.identity.key === executionBackendKey)))} onClick={trainStudy} data-ruflex-action="study.start">{running ? ui("Training…", "Обучение…") : pendingStudyRequest ? ui("Retry same Study request", "Повторить запрос эксперимента") : ui("Run multi-seed study", "Запустить эксперимент")}</Button>
         {pendingStudyRequest && !running && <p role="status">Study submission status is uncertain. Retry uses the same request ID and frozen configuration; it will recover the existing job or safely report a mismatch.</p>}
         </details>
         {uiLanguage === "ru" && studyJob && <div className={studyJob.status === "FAILED" ? "error" : "info-message"} data-testid="study-job-summary">
@@ -997,12 +1016,12 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
           <p>Успешных запусков: {studyJob.seed_states.filter((s) => s.status === "SUCCEEDED").length} из {studyJob.seed_states.length}.</p>
           {studyJob.status === "FAILED" && <p>Это сохранённый результат прошлого запуска, а не новая ошибка. Модель для сравнения не выбрана.{dataset.profile.row_count <= 3 ? " В наборе всего три строки — загрузите учебные данные или свою таблицу с примерами обоих классов." : " Проверьте причины ниже перед новым запуском."}</p>}
           {onOpenData && studyJob.status === "FAILED" && <Button view="outlined" onClick={onOpenData}>Перейти к данным</Button>}
-          {["QUEUED", "RUNNING"].includes(studyJob.status) && !studyJob.cancel_requested && <><Button view="outlined" disabled={running} onClick={resumeStudy} data-ruflex-action="study.resume">Продолжить эксперимент</Button><Button view="outlined" disabled={cancellingStudy} onClick={cancelStudy} data-ruflex-action="study.cancel">Остановить</Button></>}
+          {["QUEUED", "RUNNING"].includes(studyJob.status) && !studyJob.cancel_requested && <><Button view="outlined" disabled={running || initialFitActive} onClick={resumeStudy} data-ruflex-action="study.resume">Продолжить эксперимент</Button><Button view="outlined" disabled={cancellingStudy} onClick={cancelStudy} data-ruflex-action="study.cancel">Остановить</Button></>}
           {studyJobPollError && <p role="alert">Не удалось обновить состояние. <Button view="outlined" onClick={retryStudyStatus}>Повторить</Button></p>}
           <details><summary>Технические подробности запуска</summary><p>{studyJob.error}</p>{studyJob.seed_states.map((state, i) => <p key={i}>Запуск {i + 1}: {state.status}{state.error && <> — {trainingErrorText(state.error)}<br /><code>{state.error}</code></>}</p>)}</details>
         </div>}
         {uiLanguage === "en" && <>
-        {studyJob && <div className="info-message"><strong>Study job {studyJob.status}</strong> · {studyJob.execution_backend_key ?? studyJob.execution_backend} · {studyJob.seed_states.map((state) => `split ${state.split_seed ?? "unrecorded"} / train ${state.training_seed ?? state.seed}: ${state.status}`).join(" · ")} {(["QUEUED", "RUNNING"].includes(studyJob.status) && !studyJob.cancel_requested) && <><Button view="flat" size="s" disabled={running} onClick={resumeStudy} data-ruflex-action="study.resume">Resume persisted study</Button><Button view="flat" size="s" disabled={cancellingStudy} onClick={cancelStudy} data-ruflex-action="study.cancel">{cancellingStudy ? "Requesting cancellation…" : "Cancel study"}</Button></>} {studyJob.cancel_requested && ["QUEUED", "RUNNING"].includes(studyJob.status) && <small role="status">Cancellation requested. The active seed fit may finish; remaining seeds will not start, and this job cannot be resumed.</small>} {studyJob.recovery_note && <small>{studyJob.recovery_note}</small>}{studyJobPollError && <div className="error" role="alert"><strong>Study status could not be refreshed.</strong> {studyJobPollError} <Button view="outlined" size="s" disabled={running} onClick={retryStudyStatus}>Retry Study status</Button></div>}</div>}
+        {studyJob && <div className="info-message"><strong>Study job {studyJob.status}</strong> · {studyJob.execution_backend_key ?? studyJob.execution_backend} · {studyJob.seed_states.map((state) => `split ${state.split_seed ?? "unrecorded"} / train ${state.training_seed ?? state.seed}: ${state.status}`).join(" · ")} {(["QUEUED", "RUNNING"].includes(studyJob.status) && !studyJob.cancel_requested) && <><Button view="flat" size="s" disabled={running || initialFitActive} onClick={resumeStudy} data-ruflex-action="study.resume">Resume persisted study</Button><Button view="flat" size="s" disabled={cancellingStudy} onClick={cancelStudy} data-ruflex-action="study.cancel">{cancellingStudy ? "Requesting cancellation…" : "Cancel study"}</Button></>} {studyJob.cancel_requested && ["QUEUED", "RUNNING"].includes(studyJob.status) && <small role="status">Cancellation requested. The active seed fit may finish; remaining seeds will not start, and this job cannot be resumed.</small>} {studyJob.recovery_note && <small>{studyJob.recovery_note}</small>}{studyJobPollError && <div className="error" role="alert"><strong>Study status could not be refreshed.</strong> {studyJobPollError} <Button view="outlined" size="s" disabled={running} onClick={retryStudyStatus}>Retry Study status</Button></div>}</div>}
         {studyJob?.status === "CANCELLED" && <p className="property-description">This StudyJob is terminal and cannot be resumed. Seed fits completed before cancellation remain persisted; starting another Study creates new fits.</p>}
         {studyJob?.status === "FAILED" && <p className="property-description">This StudyJob is terminal and did not produce a selected TrainingStudy. Review the per-seed errors before starting another set of fits.</p>}
         {studyJob?.error && <p className="error" role="alert">StudyJob error: {studyJob.error}</p>}

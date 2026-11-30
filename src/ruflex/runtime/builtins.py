@@ -75,27 +75,7 @@ class _BuiltinAdapter:
             max_rules = int(parameters.get("max_rules", 8))
             spec = _build_flat_spec(pd.DataFrame(X_train, columns=request.feature_names), list(request.feature_names), max_rules=max_rules)
             model = FlatNeuroFuzzyModel(spec)
-            config = ModelTrainingConfig(
-                task_type=TaskType(request.task), use_bootstrap_initialization=True, use_stagewise_pretraining=False,
-                stagewise=StagewiseOptions(epochs_per_stage=1, decision_epochs=1, refinement_rounds=1),
-                fine_tuning=FineTuningOptions(max_epochs=int(parameters.get("max_epochs", 20)), learning_rate=float(parameters.get("learning_rate", .01)), batch_size=int(parameters.get("batch_size", 32)), patience=parameters.get("patience", 8), shuffle=True, classification_threshold=.5),
-                refinement=RefinementOptions(cycles=1),
-            )
-            # The domain trainer expects a split-shaped object; the adapter
-            # constructs only train/validation partitions and no test data.
-            from types import SimpleNamespace
-            adapter_split = SimpleNamespace(train_features=X_train, train_targets=y_train, validation_features=X_validation, validation_targets=np.asarray(request.y_validation, dtype=float))
-            summary = model.fit(adapter_split, config)
-            raw = np.asarray(model.predict(X_validation), dtype=float).reshape(-1)
-            with tempfile.NamedTemporaryFile(prefix="ruflex-runtime-flat-", suffix=".pt", delete=False) as handle:
-                temporary = Path(handle.name)
-            try:
-                model.save_bundle(temporary, metadata={"producer": "ruflex.runtime", "model_kind": "flat_neuro_fuzzy", "task": request.task, "feature_columns": list(request.feature_names), "training_seed": seed, "split_seed": request.split_seed})
-                artifact_bytes = temporary.read_bytes()
-            finally:
-                temporary.unlink(missing_ok=True)
-            history = [{"epoch": point.epoch, "train_loss": point.train_loss, "validation_loss": point.validation_loss, "train_metrics": point.train_metrics, "validation_metrics": point.validation_metrics} for point in summary.history]
-            return FitResult(model_payload=None, serialized_artifact=artifact_bytes, artifact_media_type="application/x-pytorch-model", model_spec=spec.to_dict(), training_summary=summary.to_dict(), trajectory=history, validation_raw_predictions=raw.tolist(), validation_raw_probabilities=(1 / (1 + np.exp(-np.clip(raw, -60, 60)))).tolist() if request.task == "binary_classification" else None)
+            return self._fit_flat(request, model)
         if key == "native_linear":
             expected_kind = "logistic_regression" if task == "binary_classification" else "linear_regression"
             if request.model_kind is not None and request.model_kind != expected_kind:
@@ -179,6 +159,49 @@ class _BuiltinAdapter:
             model_spec = {"tree_count": len(trees), "node_count": sum(tree["node_count"] for tree in trees), "max_depth": max(tree["max_depth"] for tree in trees), "leaf_count": sum(sum(1 for node in tree["children_left"] if node == -1) for tree in trees)}
             return FitResult(serialized_artifact=json.dumps(payload, sort_keys=True, separators=(",", ":")).encode(), artifact_media_type=media, model_spec=model_spec, training_summary={"source": key.removeprefix("sklearn_"), "fit_calls": 1, "estimator_count": count}, validation_raw_predictions=np.asarray(raw, dtype=float).reshape(-1).tolist(), validation_raw_probabilities=None if task != "binary_classification" else (1 / (1 + np.exp(-np.clip(raw, -60, 60)))).tolist())
         raise RuntimeExecutionError(key)
+
+    def fit_initialized(self, request, initialization):
+        if self.descriptor.identity.key != "native_flat_neuro_fuzzy" or request.task != "regression":
+            raise RuntimeIncompatibleError("Explicit initialization requires the built-in native regression adapter.")
+        return self._fit_flat(request, FlatNeuroFuzzyModel(initialization.spec), initialization)
+
+    def _fit_flat(self, request, model, initialization=None):
+        X_train = np.asarray(request.X_train, dtype=float)
+        y_train = np.asarray(request.y_train, dtype=float).reshape(-1)
+        X_validation = np.asarray(request.X_validation, dtype=float)
+        task, parameters, seed = request.task, request.validated_parameters, request.training_seed
+        config = ModelTrainingConfig(
+            task_type=TaskType(request.task), use_bootstrap_initialization=True, use_stagewise_pretraining=False,
+            stagewise=StagewiseOptions(epochs_per_stage=1, decision_epochs=1, refinement_rounds=1),
+            fine_tuning=FineTuningOptions(max_epochs=int(parameters.get("max_epochs", 20)), learning_rate=float(parameters.get("learning_rate", .01)), batch_size=int(parameters.get("batch_size", 32)), patience=parameters.get("patience", 8), shuffle=True, classification_threshold=.5),
+            refinement=RefinementOptions(cycles=1),
+        )
+        # The domain trainer expects a split-shaped object; the adapter
+        # constructs only train/validation partitions and no test data.
+        from types import SimpleNamespace
+        adapter_split = SimpleNamespace(train_features=X_train, train_targets=y_train, validation_features=X_validation, validation_targets=np.asarray(request.y_validation, dtype=float))
+        if initialization is None:
+            summary = model.fit(adapter_split, config)
+        else:
+            import torch
+            from dataclasses import replace
+            config = replace(config, fine_tuning=replace(config.fine_tuning, device="cpu"))
+            summary = model._fit_initialized(initialization.backend, config,
+                torch.as_tensor(X_train, dtype=torch.float32), torch.as_tensor(y_train, dtype=torch.float32),
+                torch.as_tensor(X_validation, dtype=torch.float32),
+                torch.as_tensor(request.y_validation, dtype=torch.float32),
+                source="explicit_native_initialization", generator=initialization.generator,
+                epoch_observer=initialization.epoch_observer)
+        raw = np.asarray(model.predict(X_validation), dtype=float).reshape(-1)
+        with tempfile.NamedTemporaryFile(prefix="ruflex-runtime-flat-", suffix=".pt", delete=False) as handle:
+            temporary = Path(handle.name)
+        try:
+            model.save_bundle(temporary, metadata={"producer": "ruflex.runtime", "model_kind": "flat_neuro_fuzzy", "task": request.task, "feature_columns": list(request.feature_names), "training_seed": seed, "split_seed": request.split_seed})
+            artifact_bytes = temporary.read_bytes()
+        finally:
+            temporary.unlink(missing_ok=True)
+        history = [{"epoch": point.epoch, "train_loss": point.train_loss, "validation_loss": point.validation_loss, "train_metrics": point.train_metrics, "validation_metrics": point.validation_metrics} for point in summary.history]
+        return FitResult(model_payload=None, serialized_artifact=artifact_bytes, artifact_media_type="application/x-pytorch-model", model_spec=model.spec.to_dict(), training_summary=summary.to_dict(), trajectory=history, validation_raw_predictions=raw.tolist(), validation_raw_probabilities=(1 / (1 + np.exp(-np.clip(raw, -60, 60)))).tolist() if request.task == "binary_classification" else None)
 
     def predict(self, request: PredictionRequest) -> PredictionResult:
         if self.descriptor.identity.key == "native_flat_neuro_fuzzy":

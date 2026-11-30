@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
-from ruflex.application.jobs import Job, JobStatus, load_job, persist_job
+from ruflex.application.jobs import Job, JobStatus, load_job, persist_job, claim_queued_job
 from ruflex.runtime.backends import resolve_execution_backend
 
 
@@ -53,11 +53,9 @@ def _generate(project_root: Path, request: dict) -> str:
 
 
 def _execute(project_root: Path, job_id: UUID) -> None:
-    job = load_job(project_root, job_id)
-    if job.status != JobStatus.QUEUED:
+    job = claim_queued_job(project_root, job_id)
+    if job is None:
         return
-    job.status = JobStatus.RUNNING
-    job.started_at = datetime.now(timezone.utc)
     _append(job, "Frozen execution backend started persisted evidence operation.")
     persist_job(project_root, job)
     try:

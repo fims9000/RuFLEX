@@ -2,3 +2,11 @@
 research/study01_conformance_trace/tables/*.csv -text whitespace=-trailing-space
 research/study02_protocol_integrity/artifacts/result_freeze/tables/*.csv -text whitespace=-trailing-space
 research/study02_r2_confirmatory/artifacts/result_freeze/tables/*.csv -text whitespace=-trailing-space
+
+# A01 frozen identities bind the original LF bytes, including on Windows.
+research/a01_stability_aware_review/PROTOCOL.md text eol=lf
+research/a01_stability_aware_review/config/*.json text eol=lf
+research/a01_stability_aware_review/config/*.jsonl text eol=lf
+
+# Keep the published synthetic CSV consistent with its evidence SHA-256.
+docs/product/screenshots/studio-native-workflow/example.csv text eol=lf

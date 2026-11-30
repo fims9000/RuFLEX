@@ -21,6 +21,7 @@ const statusLabels: Record<string, string> = {
   QUEUED: "Ожидает запуска",
   CANCELLED: "Отменено",
   FROZEN: "Зафиксировано",
+  PERSISTED: "Сохранено",
   LOCKED_NOT_EVALUATED: "Итоговый тест закрыт",
   completed: "Завершено",
   succeeded: "Завершено",

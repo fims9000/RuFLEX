@@ -194,6 +194,7 @@ def _build_rule_base_from_config(
 def build_transparent_block(
     config: TransparentBlockConfig,
     sample_inputs: Tensor | None = None,
+    *, generator: torch.Generator | None = None,
 ) -> ConnectedFuzzyBlock:
     local_inputs = None if sample_inputs is None else sample_inputs.index_select(
         dim=1,
@@ -218,20 +219,22 @@ def build_transparent_block(
         rule_base=rule_base,
         n_concepts=config.n_concepts,
         concept_names=config.concept_names,
+        generator=generator,
     )
     return ConnectedFuzzyBlock(block=block, input_indices=config.input_indices)
 
 
-def build_stage(config: StageConfig, sample_inputs: Tensor | None = None) -> FuzzyStage:
+def build_stage(config: StageConfig, sample_inputs: Tensor | None = None, *, generator: torch.Generator | None = None) -> FuzzyStage:
     return FuzzyStage(
         name=config.name,
-        blocks=[build_transparent_block(block_config, sample_inputs=sample_inputs) for block_config in config.blocks],
+        blocks=[build_transparent_block(block_config, sample_inputs=sample_inputs, generator=generator) for block_config in config.blocks],
     )
 
 
 def build_decision_layer(
     config: DecisionLayerConfig,
     sample_inputs: Tensor | None = None,
+    *, generator: torch.Generator | None = None,
 ) -> SugenoDecisionLayer:
     rule_base = _build_rule_base_from_config(
         term_counts=config.term_counts(),
@@ -252,6 +255,7 @@ def build_decision_layer(
         rule_base=rule_base,
         output_dim=config.output_dim,
         output_names=config.output_names,
+        generator=generator,
     )
 
 

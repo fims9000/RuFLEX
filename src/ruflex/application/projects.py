@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 from pydantic import ValidationError
 
+from ruflex._paths import display_path, filesystem_path
 from ruflex.domain.project import PROJECT_DIRECTORY_NAMES, PROJECT_SCHEMA_VERSION, Project, ProjectManifest
 
 
@@ -37,7 +38,7 @@ class ProjectService:
     manifest_filename = "project.yaml"
 
     def __init__(self, *, workspace_root: Path | None = None) -> None:
-        self.workspace_root = None if workspace_root is None else Path(workspace_root).expanduser().resolve()
+        self.workspace_root = None if workspace_root is None else display_path(Path(workspace_root)).expanduser().resolve()
 
     def create(self, path: Path, *, name: str, description: str | None = None) -> Project:
         root = self._create_root(path)
@@ -106,13 +107,13 @@ class ProjectService:
         return root.resolve()
 
     def _normalize_root(self, path: Path) -> Path:
-        supplied = Path(path).expanduser()
+        supplied = display_path(Path(path)).expanduser()
         if ".." in supplied.parts:
             raise ProjectValidationError("Project paths must not contain '..' traversal segments.")
         root = supplied if supplied.is_absolute() else (self.workspace_root / supplied if self.workspace_root else supplied)
         absolute_root = root.absolute()
         for parent in (absolute_root, *absolute_root.parents):
-            if parent.is_symlink():
+            if filesystem_path(parent).is_symlink():
                 raise ProjectValidationError(f"Project path contains a symlink component: {parent}")
         resolved = absolute_root.resolve(strict=False)
         if self.workspace_root is not None:
@@ -120,7 +121,7 @@ class ProjectService:
                 resolved.relative_to(self.workspace_root)
             except ValueError as error:
                 raise ProjectValidationError("Project path escapes the configured workspace root.") from error
-        return resolved
+        return filesystem_path(resolved)
 
     def _write_manifest(self, project: Project) -> None:
         root = project.root.resolve()

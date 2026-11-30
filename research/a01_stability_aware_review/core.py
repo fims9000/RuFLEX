@@ -203,7 +203,7 @@ def declared_run_support_status(declared_seeds: list[int], run_states: dict[int,
 
 def write_locked_plan(path: Path, rows: list[dict[str, Any]]) -> str:
     content = "".join(canonical_json(row) + "\n" for row in rows)
-    path.write_text(content, encoding="utf-8")
+    path.write_bytes(content.encode("utf-8"))
     return sha256_bytes(content.encode("utf-8"))
 
 

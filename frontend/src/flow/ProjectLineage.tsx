@@ -16,8 +16,10 @@ import { Button } from "../components/StudioPrimitives";
 import { ui, uiLanguage, uiStatus } from "../design/language";
 
 const kindNames: Record<string, string> = { project: "Проект", dataset: "Данные", training_run: "Обученная модель", study: "Эксперимент", evaluation: "Оценка на проверочных данных", explanation: "Объяснение", explanation_check: "Проверка объяснения", decision_threshold: "Порог решения", calibration: "Калибровка", selective_policy: "Правило проверки", final_test_evaluation: "Итоговый тест", study_stability: "Устойчивость модели", stability_gate_policy: "Правило устойчивости", fis: "Нечёткая модель", fis_revision: "Версия нечёткой модели", behavior_spec: "Требование", behavior_spec_result: "Результат требования", behavior_revision_comparison: "Сравнение версий", transform_pipeline: "Подготовка данных", preprocessing: "Преобразование признаков", leakage_audit: "Проверка разделения данных", split_contract: "Разбиение данных", tree_path: "Путь дерева", assurance_case: "Сводка проверок", verification_bundle: "Архив результатов" };
+Object.assign(kindNames, {expert_revision: "Экспертная версия", expert_model_artifact: "Артефакт экспертной версии", expert_batch: "Экспертный пакет"});
 function kindLabel(kind: string) { return ui(kind.replaceAll("_", " "), kindNames[kind] ?? "Сохранённый объект"); }
 function objectLabel(item: LineageNode) {
+  if (item.kind.startsWith("expert_")) return ui(item.label, `${kindLabel(item.kind)} · ${(item.object_id ?? "").slice(0, 8)}`);
   const models: Record<string, string> = { flat_neuro_fuzzy: "Нейро-нечёткая модель", logistic_regression: "Логистическая регрессия", linear_regression: "Линейная регрессия", decision_tree: "Дерево решений", random_forest: "Случайный лес", gradient_boosting: "Градиентный бустинг", mlp: "Нейросеть MLP" };
   const model = Object.entries(models).find(([key]) => item.label.includes(key));
   return ui(item.label, model ? `${kindLabel(item.kind)}: ${model[1]}` : kindLabel(item.kind));

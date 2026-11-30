@@ -7,6 +7,8 @@ from threading import Lock, Thread
 from typing import Literal, Protocol
 from uuid import UUID
 
+from ruflex._paths import filesystem_path
+
 
 class ExecutionBackend(Protocol):
     """Product lifecycle boundary; services retain canonical persisted job state."""
@@ -35,11 +37,11 @@ class LocalExecutor:
 
     def is_active(self, *, project_root: Path, job_id: UUID) -> bool:
         with self._lock:
-            thread = self._threads.get((Path(project_root).resolve(), job_id))
+            thread = self._threads.get((filesystem_path(Path(project_root).resolve()), job_id))
             return bool(thread and thread.is_alive())
 
     def submit(self, *, project_root: Path, job_id: UUID, operation: Callable[[], None]) -> bool:
-        key = (Path(project_root).resolve(), job_id)
+        key = (filesystem_path(Path(project_root).resolve()), job_id)
         with self._lock:
             active = self._threads.get(key)
             if active is not None and active.is_alive():
@@ -66,7 +68,7 @@ class LocalExecutor:
         operation-specific stop state; this backend records delivery rather
         than claiming unsafe forceful thread termination.
         """
-        key = (Path(project_root).resolve(), job_id)
+        key = (filesystem_path(Path(project_root).resolve()), job_id)
         with self._lock:
             self._cancel_requested.add(key)
         return True
