@@ -1,0 +1,48 @@
+{
+  "scope": "Synthetic regression examples; initialization and edit screenshots come from separate independent projects",
+  "native_edit": {
+    "run_id": "c2544a47-c708-4b1e-a248-42805b42a2d8",
+    "source_model_sha256": "1753fd576eae39b8291534fd3d6985a53be30e3ef34932795651afee3ba77f51",
+    "edit_revision_id": "94573c61-4078-552a-9368-88f1701af436",
+    "edit_model_sha256": "1416c70a764116d3dae9536680cf2e9f80d07c07212fdae168c6e36585573c6c",
+    "warm_start_revision_id": "29978d4b-b84d-5c14-8df6-22b501c4f34b",
+    "warm_start_model_sha256": "e1ed7cf221a13de20a7702b47f4ea801c7973824f14c536a57d4716de4bc6e25",
+    "validation_rows": 10,
+    "edit_validation": {
+      "mse": 1.8375514856718258,
+      "mae": 1.1329473912715913,
+      "rmse": 1.3555631618157178,
+      "r2": -0.7056933911018797
+    },
+    "warm_start_validation": {
+      "mse": 1.7604353586802994,
+      "mae": 1.110278272628784,
+      "rmse": 1.3268139879728054,
+      "r2": -0.6341109243343002
+    },
+    "test_status": "LOCKED_NOT_EVALUATED"
+  },
+  "initialization": {
+    "sha256": "2f0bf2736622ef85231f000961482f74b0d814603f072513b58bdb21ced9d82f",
+    "state_sha256": "71f98edbe76c55825177412d0f36e3d2ef4d530ae4e192aad87dcf2bdd04d823",
+    "binding": "50c17c843c193c020d919012519d0178a7b5491444c559ba066c5708fef2772e"
+  },
+  "windows_validation": {
+    "python_passed": 665,
+    "python_failed": 1,
+    "known_failure": "tests/test_studio_project_lifecycle.py::test_symlink_component_is_rejected; WinError1314; unchanged baseline",
+    "vitest_passed": 201,
+    "node_passed": 3,
+    "browser_scenarios_passed": 19,
+    "post_startup_fix_python_passed": 393,
+    "post_startup_fix_browser_passed": 4,
+    "production_build": "PASS"
+  },
+  "sha256": {
+    "initialization-preview.png": "d2ac9cfc635dd3a80576e9ccd1590684f7efc889723bd8c92898ffee707c58ce",
+    "native-edit-preview.png": "4a7daac9cda2a73c98b33cbf73356e2e66dc6d7346596589ff0a19f6827e919f",
+    "saved-edit.png": "6f396220f5678614519c131fcb78f8220243b7a3b4005e253a9274604b2edf8e",
+    "warm-start-progress.png": "a232d29e41d8639cc3d39f5daea970843b8cbdc09d74b5ed73a35490deea0117",
+    "example.csv": "44d9476e2599b4b2183737514044f743b6690a6b923e207919df8637cae8c834"
+  }
+}
