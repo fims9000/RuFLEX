@@ -1,5 +1,6 @@
 import { PointerEvent, useMemo, useRef } from "react";
 import { FuzzyVariable, MembershipFunction } from "../../api";
+import { ui } from "../../design/language";
 
 type Props = {
   variable: FuzzyVariable;
@@ -136,15 +137,14 @@ export function MembershipEditorCanvas({
   return (
     <div className="mf-canvas-wrap">
       <div className="mf-canvas-caption">
-        Drag handles directly on the membership graph. Every drag edits the
-        canonical executable parameter.
+        {ui("Drag handles directly on the membership graph. Every drag edits the canonical executable parameter.", "Перемещайте точки на графике для изменения параметров функции принадлежности.")}
       </div>
       <svg
         ref={svgRef}
         className="mf-canvas"
         viewBox={`0 0 ${width} ${height}`}
         role="img"
-        aria-label={`${variable.name} draggable membership editor`}
+        aria-label={ui(`${variable.name} draggable membership editor`, `${variable.name}: редактор функций принадлежности`)}
       >
         <line
           x1={pad}
@@ -185,7 +185,7 @@ export function MembershipEditorCanvas({
                 r="7"
                 fill={colours[termIndex % colours.length]}
                 tabIndex={readOnly || term.locked ? -1 : 0}
-                aria-label={`${term.name} parameter ${handle.parameterIndex + 1}`}
+                aria-label={ui(`${term.name} parameter ${handle.parameterIndex + 1}`, `${term.name}: параметр ${handle.parameterIndex + 1}`)}
                 onPointerDown={(event) => {
                   event.currentTarget.setPointerCapture(event.pointerId);
                   update(event, termIndex, handle.parameterIndex);

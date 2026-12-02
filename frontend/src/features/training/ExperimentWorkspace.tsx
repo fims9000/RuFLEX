@@ -2,12 +2,15 @@ import { EChartsOption } from "echarts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DatasetState, ExecutionBackendDescriptor, LeakageAuditReport, ModelCapabilityContract, ProductApiError, ProjectSummary, RunCapabilityNegotiation, SplitContract, StudyJob, StabilityGatePolicy, StudyStabilityAnalysis, TrainingRun, TrainingStudy, TransformPipelineContract, TreePathEvidence, studioApi } from "../../api";
 import { ChartSurface } from "../../charts/ChartSurface";
+import { WorkspaceSectionNav } from "../../components/WorkspaceSectionNav";
+import { WorkbenchMark } from "../../components/WorkbenchMark";
 import { Button, EmptyState, StatusBadge } from "../../components/StudioPrimitives";
 import { StudioTheme } from "../../design/tokens";
-import { ui, uiLanguage } from "../../design/language";
+import { ui, uiLanguage, windowsAlpha } from "../../design/language";
 import { StabilityLab } from "./StabilityLab";
 import { formatEvidenceNumber } from "./formatEvidenceNumber";
 import { frozenOrdinalCodes } from "./frozenOrdinalCodes";
+import { FlatRunInspector } from "./ResearchStudio";
 import { trainingRunMatchesRecovery } from "./trainingRecovery";
 import { NativeInitialization } from "./NativeInitialization";
 import { useInitializedFit } from "./useInitializedFit";
@@ -38,20 +41,20 @@ function trajectoryOption(run: TrainingRun): EChartsOption {
   const maximumLoss = run.trajectory.reduce((largest, point) => Math.max(largest, point.train_loss, point.validation_loss ?? 0), 0);
   return {
     tooltip: { trigger: "axis" },
-    legend: { data: ["train loss", "validation loss"] },
-    grid: { left: 54, right: 18, top: 38, bottom: 34 },
-    xAxis: { type: "value", name: "epoch", minInterval: 1 },
-    yAxis: { type: "value", name: "loss", min: 0, max: maximumLoss < 1e-12 ? 1e-12 : undefined },
+    legend: { type: "scroll", top: 4, data: [ui("train loss", "Ошибка обучения"), ui("validation loss", "Ошибка валидации")] },
+    grid: { left: 60, right: 44, top: 45, bottom: 54 },
+    xAxis: { type: "value", name: ui("epoch", "Эпоха"), minInterval: 1 },
+    yAxis: { type: "value", name: ui("loss", "Ошибка"), min: 0, max: maximumLoss < 1e-12 ? 1e-12 : undefined },
     series: [
       {
-        name: "train loss",
+        name: ui("train loss", "Ошибка обучения"),
         type: "line",
         showSymbol: true,
         symbolSize: 5,
         data: run.trajectory.map((point) => [point.epoch, point.train_loss]),
       },
       {
-        name: "validation loss",
+        name: ui("validation loss", "Ошибка валидации"),
         type: "line",
         showSymbol: true,
         symbolSize: 5,
@@ -70,7 +73,7 @@ function studyDistributionOption(study: TrainingStudy): EChartsOption {
   return {
     tooltip: { trigger: "axis" },
     grid: { left: 54, right: 18, top: 28, bottom: 46 },
-    xAxis: { type: "category", name: varyingSplit ? "split seed" : "training seed", data: study.seed_runs.map((run) => String(varyingSplit ? run.split_seed ?? run.split.split_seed : run.training_seed ?? run.seed)) },
+    xAxis: { type: "category", name: varyingSplit ? ui("split seed", "Зерно разбиения") : ui("training seed", "Зерно обучения"), data: study.seed_runs.map((run) => String(varyingSplit ? run.split_seed ?? run.split.split_seed : run.training_seed ?? run.seed)) },
     yAxis: { type: "value", name: study.selection_metric, min: minimum < 0 ? Math.min(minimum, -1e-12) : 0, max: maximum > 0 ? Math.max(maximum, 1e-12) : minimum < 0 ? 0 : 1e-12 },
     series: [{ name: study.selection_metric, type: "bar", data: study.seed_runs.map((run) => run.validation_metrics[study.selection_metric] ?? null) }],
   };
@@ -80,14 +83,14 @@ function studyTrajectoryOption(study: TrainingStudy): EChartsOption {
   const measuredRuns = study.seed_runs.filter(hasMeasuredTrajectory);
   const maximumLoss = measuredRuns.reduce((largest, run) => run.trajectory.reduce((current, point) => Math.max(current, point.validation_loss ?? 0), largest), 0);
   const seedLabel = (run: TrainingRun) => study.randomness_protocol === "SPLIT_VARIABILITY"
-    ? `split ${run.split_seed ?? run.split.split_seed} · train ${run.training_seed ?? run.seed}`
-    : `train ${run.training_seed ?? run.seed}`;
+    ? `${ui("split", "Разбиение")} ${run.split_seed ?? run.split.split_seed} · ${ui("train", "Обучение")} ${run.training_seed ?? run.seed}`
+    : `${ui("train", "Обучение")} ${run.training_seed ?? run.seed}`;
   return {
     tooltip: { trigger: "axis" },
     legend: { type: "scroll", data: measuredRuns.map(seedLabel) },
     grid: { left: 54, right: 18, top: 44, bottom: 34 },
-    xAxis: { type: "value", name: "epoch", minInterval: 1 },
-    yAxis: { type: "value", name: "validation loss", min: 0, max: maximumLoss < 1e-12 ? 1e-12 : undefined },
+    xAxis: { type: "value", name: ui("epoch", "Эпоха"), minInterval: 1 },
+    yAxis: { type: "value", name: ui("validation loss", "Ошибка валидации"), min: 0, max: maximumLoss < 1e-12 ? 1e-12 : undefined },
     series: measuredRuns.map((run) => ({
       name: seedLabel(run),
       type: "line",
@@ -292,6 +295,7 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
   const [splitFamily, setSplitFamily] = useState<SplitContract["family"]>("RANDOM");
   const [groupColumn, setGroupColumn] = useState("");
   const [rigorProfile, setRigorProfile] = useState<"EXPLORATORY" | "CONFIRMATORY" | "HIGH_ASSURANCE_LIKE">("CONFIRMATORY");
+  const [membershipKind, setMembershipKind] = useState<"gaussian" | "sigmoid">("gaussian");
   const [normalization, setNormalization] = useState<"none" | "standard" | "minmax">("standard");
   const [splitContract, setSplitContract] = useState<SplitContract | null>(null);
   const [splitContractRecovery, setSplitContractRecovery] = useState<{ request: Parameters<typeof studioApi.createSplitContract>[1]; datasetFingerprint: string; datasetArtifactSha256: string; error: string; notFound: boolean } | null>(null);
@@ -515,7 +519,7 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
   const datasetTask = dataset?.contract.task;
   const activeStudyJob = Boolean(studyJob && ["QUEUED", "RUNNING"].includes(studyJob.status));
   const studyJobStateResolved = studyJobsStatus === "loaded";
-  const compatibleModels = useMemo(() => catalog.filter((entry) => entry.available && entry.capabilities.fit && !!datasetTask && Boolean(firstModelKindForTask(entry, datasetTask))), [catalog, datasetTask]);
+  const compatibleModels = useMemo(() => catalog.filter((entry) => entry.key !== "deep_fuzzy_feature_learning" && entry.available && entry.capabilities.fit && !!datasetTask && Boolean(firstModelKindForTask(entry, datasetTask))), [catalog, datasetTask]);
   const selectedModel = compatibleModels.find((entry) => !!datasetTask && supportsModelKindTask(entry, modelKind, datasetTask)) ?? null;
   const selectedAdapterKey = selectedModel?.provider === "ruflex.builtin" ? null : selectedModel?.key ?? null;
   const supportsParameter = (name: string) => Boolean(selectedModel?.parameter_constraints[name]);
@@ -537,6 +541,7 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
   useEffect(() => {
     const defaults = selectedModel?.defaults;
     if (!defaults) return;
+    if (selectedModel?.adapter_key === "native_flat_neuro_fuzzy") setMembershipKind(run?.model_kind === "flat_neuro_fuzzy" && run.model_spec?.membership_kind === "sigmoid" ? "sigmoid" : "gaussian");
     if (typeof defaults.max_epochs === "number") setMaxEpochs(defaults.max_epochs);
     if (typeof defaults.learning_rate === "number") setLearningRate(defaults.learning_rate);
     if (typeof defaults.batch_size === "number") setBatchSize(defaults.batch_size);
@@ -553,9 +558,11 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
     if (run && datasetTask === run.task && dataset?.contract.dataset_fingerprint === run.dataset_fingerprint
       && compatibleModels.some((entry) => supportsModelKindTask(entry, run.model_kind, datasetTask))) {
       setModelKind(run.model_kind);
+      if (run.model_kind === "flat_neuro_fuzzy") setMembershipKind(run.model_spec?.membership_kind === "sigmoid" ? "sigmoid" : "gaussian");
     }
   }, [run?.run_id, datasetTask, dataset?.contract.dataset_fingerprint, compatibleModels]);
   const trainingModelKind = modelKind;
+  const membershipSelection = trainingModelKind === "flat_neuro_fuzzy" && selectedModel?.adapter_key === "native_flat_neuro_fuzzy" && supportsParameter("membership_kind") ? {membership_kind: membershipKind} : {};
   useEffect(() => {
     let active = true;
     setStudyJobsStatus("loading");
@@ -623,7 +630,7 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
     setRunning(true);
     setError(null);
     const config: Parameters<typeof studioApi.runTraining>[1] = {
-      model_kind: trainingModelKind, adapter_key: selectedAdapterKey,
+      model_kind: trainingModelKind, adapter_key: selectedAdapterKey, ...membershipSelection,
       seed, split_seed: splitContract?.split_seed ?? splitSeed, training_seed: seed, split_contract_id: splitContract?.split_id ?? null,
       rigor_profile: rigorProfile,
       normalization,
@@ -642,7 +649,7 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
     try {
       onRun(await studioApi.runTraining(project.session_id, config)); setTrainingRecovery(null);
     } catch (reason) {
-      const definitiveValidationRejection = isDefinitiveValidationRejection(reason);
+      const definitiveValidationRejection = isDefinitiveValidationRejection(reason) || (reason instanceof ProductApiError && reason.status === 409 && reason.code === "PROJECT_BUSY");
       if (!definitiveValidationRejection) {
         setTrainingRecovery({ config, requestedAt, error: reason instanceof Error ? reason.message : "Training result response was uncertain.", notFound: false });
       }
@@ -811,7 +818,7 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
     setError(null);
     try {
       const selectionMetric = dataset?.contract.task === "regression" ? "rmse" : "f1";
-      const request: Parameters<typeof studioApi.startStudyJob>[1] = { client_request_id: crypto.randomUUID(), name: `${ui("Study", "Эксперимент")} ${new Date().toLocaleString(uiLanguage === "ru" ? "ru-RU" : undefined)}`, model_kind: trainingModelKind, adapter_key: selectedAdapterKey, seeds, randomness_protocol: studyMode, split_seed: studyMode === "TRAINING_VARIABILITY" ? splitContract?.split_seed ?? splitSeed : null, training_seed: studyMode === "SPLIT_VARIABILITY" ? seed : null, split_contract_id: studyMode === "TRAINING_VARIABILITY" ? splitContract?.split_id ?? null : null, execution_backend_key: executionBackendKey, selection_metric: selectionMetric, normalization, max_epochs: maxEpochs, learning_rate: learningRate, batch_size: batchSize, patience, validation_fraction: validationFraction, test_fraction: testFraction, max_rules: maxRules, n_estimators: nEstimators, max_depth: maxDepth, hidden_units: hiddenUnits };
+      const request: Parameters<typeof studioApi.startStudyJob>[1] = { client_request_id: crypto.randomUUID(), name: `${ui("Study", "Эксперимент")} ${new Date().toLocaleString(uiLanguage === "ru" ? "ru-RU" : undefined)}`, model_kind: trainingModelKind, adapter_key: selectedAdapterKey, ...membershipSelection, seeds, randomness_protocol: studyMode, split_seed: studyMode === "TRAINING_VARIABILITY" ? splitContract?.split_seed ?? splitSeed : null, training_seed: studyMode === "SPLIT_VARIABILITY" ? seed : null, split_contract_id: studyMode === "TRAINING_VARIABILITY" ? splitContract?.split_id ?? null : null, execution_backend_key: executionBackendKey, selection_metric: selectionMetric, normalization, max_epochs: maxEpochs, learning_rate: learningRate, batch_size: batchSize, patience, validation_fraction: validationFraction, test_fraction: testFraction, max_rules: maxRules, n_estimators: nEstimators, max_depth: maxDepth, hidden_units: hiddenUnits };
       pendingStudyRequestRef.current = request;
       setPendingStudyRequest(request);
       let job = await studioApi.startStudyJob(project.session_id, request);
@@ -924,9 +931,10 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
   </section>;
 
   return <section className="feature-workspace training-workspace">
+    <WorkspaceSectionNav items={[{ id: "mint-training-config", label: ui("Protocol", "Настройки запуска") }, { id: "mint-training-result", label: ui("Result", "Результат") }, { id: "mint-training-capabilities", label: ui("Model capabilities", "Возможности моделей") }, { id: "mint-training-stability", label: ui("Stability", "Стабильность") }]}/>
     <div className="feature-toolbar">
-      <div><span className="eyebrow">{ui("REAL TRAINING ENGINE", "ОБУЧЕНИЕ")}</span><h2>{ui("Train a model revision", "Обучить модель")}</h2><p>{finalTestState === "opened" ? ui("The final test is open for this dataset. Inspect saved results; further fitting is disabled.", "Финальный тест для этого набора уже открыт. Доступен просмотр сохранённых результатов; новое обучение отключено.") : canStartTraining ? ui("Canonical train-only preprocessing · held-out test remains locked.", "Преобразования обучаются только на TRAIN. Финальный тест закрыт.") : ui("Verifying final-test status before enabling training…", "Проверка статуса финального теста перед обучением…")}</p></div>
-      <StatusBadge tone={running ? "warning" : run ? "success" : "info"}>{splitContractMutationInFlight ? ui("Saving split contract", "Сохранение разбиения") : running ? ui("Training", "Обучение") : run ? ui("Completed run", "Запуск завершён") : ui("Ready", "Готово")}</StatusBadge>
+      <div><h2>{ui("Train a model revision", "Запуск")}</h2><p>{finalTestState === "opened" ? ui("The final test is open for this dataset. Inspect saved results; further fitting is disabled.", "Финальный тест для этого набора уже открыт. Доступен просмотр сохранённых результатов; новое обучение отключено.") : canStartTraining ? ui("Canonical train-only preprocessing · held-out test remains locked.", "Предобработка по TRAIN. Финальный тест закрыт.") : ui("Verifying final-test status before enabling training…", "Проверка статуса финального теста перед обучением…")}</p></div>
+      <div className="training-state" data-testid="training-status" data-state={splitContractMutationInFlight ? "saving-split" : running ? "running" : error ? "failed" : run ? "completed" : "ready"} role="status"><StatusBadge tone={running ? "warning" : error ? "danger" : run ? "success" : "info"}>{splitContractMutationInFlight ? ui("Saving split contract", "Сохранение разбиения") : running ? ui("Training", "Обучение") : error ? ui("Operation failed", "Ошибка операции") : run ? ui("Completed run", "Запуск завершён") : ui("Ready", "Готово")}</StatusBadge></div>
     </div>
     {finalTestState === "error" && <div className="error" role="alert">{ui("Could not verify final-test status. Training is paused.", "Не удалось проверить статус финального теста. Обучение приостановлено.")}{onRetryFinalTestState && <Button view="outlined" onClick={onRetryFinalTestState}>{ui("Retry final-test status", "Повторить проверку статуса теста")}</Button>}</div>}
 
@@ -937,18 +945,18 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
     </div>}
 
     <div className="training-grid">
-      <section className="training-config-panel">
-        <h3>{ui("Protocol", "Настройки запуска")}</h3>
+      <section className="training-config-panel" id="mint-training-config" tabIndex={-1}>
+        <div className="choice-heading">{(trainingModelKind === "linear_regression" || trainingModelKind === "logistic_regression") ? <WorkbenchMark kind="linear"/> : trainingModelKind === "flat_neuro_fuzzy" ? <WorkbenchMark kind="anfis"/> : null}<h3>{ui("Protocol", "Настройки запуска")}</h3></div>
         {initializedFit.monitor}
-        {studyHydrationStatus === "loading" && <p role="status">Checking for a saved TrainingStudy…</p>}
-        {studyHydrationStatus === "idle" && <p role="status">Saved TrainingStudy status has not been checked.</p>}
-        {studyHydrationStatus === "error" && <div className="error" role="alert"><strong>Could not restore saved TrainingStudy.</strong> {studyHydrationError ?? "No empty Study state is inferred from this failure."} <Button view="outlined" size="s" onClick={onRetryStudyHydration}>Retry Study check</Button></div>}
-        {studyJobsStatus === "loading" && <p role="status">Checking saved Study jobs…</p>}
-        {studyJobsStatus === "error" && <div className="error" role="alert"><strong>Could not restore saved Study jobs.</strong> {studyJobsError ?? "No empty job state is inferred from this failure."} <Button view="outlined" size="s" onClick={() => setStudyJobsReload((current) => current + 1)}>Retry Study jobs</Button></div>}
+        {studyHydrationStatus === "loading" && <p role="status">{ui("Checking for a saved TrainingStudy…", "Проверка сохранённого эксперимента…")}</p>}
+        {studyHydrationStatus === "idle" && <p role="status">{ui("Saved TrainingStudy status has not been checked.", "Состояние эксперимента ещё не проверено.")}</p>}
+        {studyHydrationStatus === "error" && <div className="error" role="alert"><strong>{ui("Could not restore saved TrainingStudy.", "Не удалось открыть сохранённый эксперимент.")}</strong> {studyHydrationError ?? "No empty Study state is inferred from this failure."} <Button view="outlined" size="s" onClick={onRetryStudyHydration}>{ui("Retry Study check", "Повторить загрузку эксперимента")}</Button></div>}
+        {studyJobsStatus === "loading" && <p role="status">{ui("Checking saved Study jobs…", "Проверка задач эксперимента…")}</p>}
+        {studyJobsStatus === "error" && <div className="error" role="alert"><strong>{ui("Could not restore saved Study jobs.", "Не удалось восстановить задачи эксперимента.")}</strong> {studyJobsError ?? "No empty job state is inferred from this failure."} <Button view="outlined" size="s" onClick={() => setStudyJobsReload((current) => current + 1)}>{ui("Retry Study jobs", "Повторить загрузку задач")}</Button></div>}
         <details className="training-details" data-testid="training-data-summary"><summary>{dataset.profile.row_count} {ui("rows", "строк")} · {dataset.contract.feature_columns.length} {ui("features", "признаков")} · {ui("target", "цель")}: {dataset.contract.target}</summary>
         <dl className="compact-definition">
           <dt>{ui("Target", "Цель")}</dt><dd>{dataset.contract.target}</dd>
-          <dt>{ui("Task", "Задача")}</dt><dd>{dataset.contract.task}</dd>
+          <dt>{ui("Task", "Задача")}</dt><dd>{dataset.contract.task === "regression" ? ui("regression", "регрессия") : dataset.contract.task === "binary_classification" ? ui("binary_classification", "бинарная классификация") : dataset.contract.task}</dd>
           <dt>{ui("Features", "Признаки")}</dt><dd>{dataset.contract.feature_columns.join(", ")}</dd>
           {(dataset.contract.excluded_columns?.length ?? 0) > 0 && <><dt>{ui("Excluded from model", "Исключено")}</dt><dd>{dataset.contract.excluded_columns.join(", ")}</dd></>}
           <dt>{ui("Split", "Разбиение")}</dt><dd>{Math.round((1 - validationFraction - testFraction) * 100)}% {ui("train", "обучение")} · {Math.round(validationFraction * 100)}% {ui("validation", "валидация")} · {Math.round(testFraction * 100)}% {ui("locked test", "закрытый тест")}</dd>
@@ -957,9 +965,9 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
           {run && <><dt>{ui("Saved run scaling", "Нормализация запуска")}</dt><dd>{String(run.normalization?.mode ?? "unknown")}</dd></>}
         </dl></details>
         <label className="field-label">{ui("Model", "Модель")}<select aria-label={ui("Training model", "Модель для обучения")} value={modelKind} disabled={running || project.read_only || !compatibleModels.length} onChange={(event) => setModelKind(event.target.value)}>{compatibleModels.map((entry) => <option key={entry.key} value={firstModelKindForTask(entry, datasetTask!)}>{ui(entry.display_name, MODEL_NAMES_RU[entry.key] ? modelNameRu(entry.key, datasetTask) : entry.display_name)}</option>)}</select></label>
-        {trainingRecovery && <div className="error" role="alert" data-testid="training-run-recovery"><strong>Training response is uncertain; no second fit was started.</strong><p>{trainingRecovery.error}</p><Button view="outlined" disabled={recoveringTraining} onClick={recoverTrainingRun}>Retry exact TrainingRun lookup</Button>{trainingRecovery.notFound && <Button view="outlined" disabled={!canStartTraining || initialFitActive || recoveringTraining || running || project.read_only || !studyJobStateResolved || activeStudyJob} onClick={explicitlyRepeatTraining}>Explicitly start a new fit with these settings</Button>}</div>}
+        {trainingRecovery && <div className="error" role="alert" data-testid="training-run-recovery"><strong>{ui("Training response is uncertain; no second fit was started.","Результат обучения не подтверждён. Повторный запуск не выполнен.")}</strong><p>{trainingRecovery.error}</p><Button view="outlined" disabled={recoveringTraining} onClick={recoverTrainingRun}>{ui("Retry exact TrainingRun lookup","Найти сохранённый результат")}</Button>{trainingRecovery.notFound && <Button view="outlined" disabled={!canStartTraining || initialFitActive || recoveringTraining || running || project.read_only || !studyJobStateResolved || activeStudyJob} onClick={explicitlyRepeatTraining}>{ui("Explicitly start a new fit with these settings","Запустить новое обучение с этими параметрами")}</Button>}</div>}
         <Button view="action" disabled={!canStartTraining || initialFitActive || running || !!trainingRecovery || !!splitContractRecovery || !studyJobStateResolved || activeStudyJob || seed === null || splitSeed === null || !splitSelectionMatchesFrozenContract || project.read_only || splitEvidenceStatus !== "loaded" || catalogStatus !== "loaded" || !selectedModel || parameterErrors.length > 0} onClick={train} data-ruflex-action="training.run">{running ? ui("Training…", "Обучение…") : ui("Run real training", "Обучить модель")}</Button>
-        {trainingModelKind === "flat_neuro_fuzzy" && selectedModel?.provider === "ruflex.builtin" &&
+        {trainingModelKind === "flat_neuro_fuzzy" && membershipKind === "gaussian" && selectedModel?.provider === "ruflex.builtin" &&
           dataset.contract.task === "regression" && splitContract && splitSelectionMatchesFrozenContract && seed !== null &&
           <NativeInitialization
             key={JSON.stringify([project.session_id,dataset.contract.dataset_fingerprint,splitContract.split_id,seed,normalization,maxRules])}
@@ -969,19 +977,21 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
             fitSettings={{max_epochs:maxEpochs,learning_rate:learningRate,batch_size:batchSize,patience,rigor_profile:rigorProfile}}
             canFit={canStartTraining && !running && !trainingRecovery && !splitContractRecovery &&
               studyJobStateResolved && !activeStudyJob && !parameterErrors.length} start={initializedFit.start} active={initialFitActive} />}
-        {parameterErrors.length > 0 && <div className="error" role="alert">Review model settings before training: {parameterErrors.join(" ")}</div>}
-        {catalogStatus === "loading" && <p role="status">Checking available model adapters for this task…</p>}
-        {catalogStatus === "error" && <div className="error" role="alert"><strong>Could not check available models.</strong> {catalogError} <Button view="outlined" size="s" onClick={() => setCatalogReload((current) => current + 1)} data-ruflex-action="training.catalog.retry">Retry model check</Button></div>}
-        {catalogStatus === "loaded" && compatibleModels.length === 0 && <div className="info-message" role="status"><strong>No compatible model is available.</strong> The catalog loaded, but no available adapter declares fit support for {datasetTask}. Training remains disabled; install/register a compatible adapter or choose a dataset for a supported task.</div>}
-        <details className="training-details" data-testid="training-settings"><summary>{ui("Training, split and experiment settings", "Параметры обучения, разбиения и эксперимента")}</summary>
+        {running && <progress aria-label={ui("Training in progress", "Выполняется обучение")} data-testid="training-progress" />}
+        {parameterErrors.length > 0 && <div className="error" role="alert">{ui("Review model settings before training: ", "Проверьте параметры модели: ")}{parameterErrors.join(" ")}</div>}
+        {catalogStatus === "loading" && <p role="status">{ui("Checking available model adapters for this task…", "Проверка доступных моделей…")}</p>}
+        {catalogStatus === "error" && <div className="error" role="alert"><strong>{ui("Could not check available models.", "Не удалось проверить доступные модели.")}</strong> {catalogError} <Button view="outlined" size="s" onClick={() => setCatalogReload((current) => current + 1)} data-ruflex-action="training.catalog.retry">{ui("Retry model check", "Повторить проверку моделей")}</Button></div>}
+        {catalogStatus === "loaded" && compatibleModels.length === 0 && <div className="info-message" role="status"><strong>{ui("No compatible model is available.", "Нет совместимой модели.")}</strong>{ui(" The catalog loaded, but no available adapter declares fit support for ", " В каталоге нет модели для задачи ")}{datasetTask}{ui(". Training remains disabled; install/register a compatible adapter or choose a dataset for a supported task.", ". Обучение заблокировано; выберите поддерживаемую задачу или совместимый адаптер.")}</div>}
+        <details className="training-details" data-testid="training-settings"><summary>{ui("Training, split and experiment settings", "Дополнительные настройки")}</summary>
         {studyHydrationStatus === "none" && <p className="property-description" role="status">{ui("No saved TrainingStudy exists for this project yet; completed individual runs remain available.", "Эксперимент с несколькими запусками пока не сохранён.")}</p>}
         <div className="training-config-grid">
           <label className="field-label">{ui("Scaling", "Нормализация")}<select aria-label={ui("Training normalization", "Нормализация обучения")} value={normalization} disabled={running || project.read_only || activeStudyJob} onChange={(event) => setNormalization(event.target.value as "none" | "standard" | "minmax")}><option value="standard">{ui("Standard (TRAIN only)", "Стандартная (только TRAIN)")}</option><option value="minmax">{ui("Min–max (TRAIN only)", "Min–max (только TRAIN)")}</option><option value="none">{ui("None", "Без нормализации")}</option></select></label>
-          <label className="field-label">{ui("Single-run training seed", "Seed обучения")}<input type="text" inputMode="numeric" value={seedText} aria-invalid={seed === null} aria-describedby="seed-input-help" disabled={running || project.read_only} onChange={(event) => setSeedText(event.target.value)} /></label>
-          <label className="field-label">{ui("Split seed", "Seed разбиения")}<input type="text" inputMode="numeric" value={splitSeedText} aria-invalid={splitSeed === null} aria-describedby="seed-input-help" disabled={running || project.read_only} onChange={(event) => setSplitSeedText(event.target.value)} /></label>
+          <label className="field-label">{ui("Single-run training seed", "Случайное зерно обучения")}<input type="text" inputMode="numeric" value={seedText} aria-invalid={seed === null} aria-describedby="seed-input-help" disabled={running || project.read_only} onChange={(event) => setSeedText(event.target.value)} /></label>
+          <label className="field-label">{ui("Split seed", "Случайное зерно разбиения")}<input type="text" inputMode="numeric" value={splitSeedText} aria-invalid={splitSeed === null} aria-describedby="seed-input-help" disabled={running || project.read_only} onChange={(event) => setSplitSeedText(event.target.value)} /></label>
           <label className="field-label">{ui("Split family", "Тип разбиения")}<select aria-label={ui("Split family", "Тип разбиения")} value={splitFamily} disabled={running || project.read_only} onChange={(event) => setSplitFamily(event.target.value as SplitContract["family"])}><option value="RANDOM">{ui("Random holdout", "Случайное")}</option><option value="GROUP">{ui("Group holdout", "По группам")}</option><option value="TEMPORAL">{ui("Temporal holdout", "По времени")}</option><option value="SITE_HOLDOUT">{ui("Site holdout", "По площадке")}</option><option value="DEVICE_HOLDOUT">{ui("Device holdout", "По устройству")}</option><option value="SPATIAL">{ui("Spatial-block holdout", "По пространственным блокам")}</option><option value="REGIME">{ui("Regime holdout", "По режиму")}</option></select></label>
           {splitFamily !== "RANDOM" && <label className="field-label">{splitFamily === "TEMPORAL" ? ui("Time", "Время") : ui("Declared identity", "Идентификатор группы")}<select aria-label={ui("Split identity column", "Столбец для разбиения")} value={groupColumn} disabled={running || project.read_only} onChange={(event) => setGroupColumn(event.target.value)}><option value="">{ui("Choose column", "Выберите столбец")}</option>{dataset.profile.columns.map((column) => <option key={column.name} value={column.name}>{column.name}</option>)}</select></label>}
           <label className="field-label">{ui("Rigor profile", "Профиль строгости")}<select aria-label={ui("Rigor profile", "Профиль строгости")} value={rigorProfile} disabled={running || project.read_only} onChange={(event) => setRigorProfile(event.target.value as typeof rigorProfile)}><option value="EXPLORATORY">{ui("Exploratory", "Исследовательский")}</option><option value="CONFIRMATORY">{ui("Confirmatory", "Подтверждающий")}</option><option value="HIGH_ASSURANCE_LIKE">{ui("High-assurance-like", "Повышенная строгость")}</option></select></label>
+          {"membership_kind" in membershipSelection && <label className="field-label">{ui("Membership function", "Функция принадлежности")}<select data-testid="training-membership-kind" value={membershipKind} disabled={running || project.read_only || activeStudyJob} onChange={event=>setMembershipKind(event.target.value as "gaussian"|"sigmoid")}><option value="gaussian">Gaussian</option><option value="sigmoid">Sigmoid</option></select></label>}
           {supportsParameter("max_epochs") && <NumberField label={ui("Epochs", "Эпохи")} value={maxEpochs} {...parameterBounds("max_epochs", selectedModel?.parameter_constraints.max_epochs)} step={1} disabled={running || project.read_only} onChange={setMaxEpochs} />}
           {supportsParameter("learning_rate") && <NumberField label={ui("Learning rate", "Скорость обучения")} value={learningRate} {...parameterBounds("learning_rate", selectedModel?.parameter_constraints.learning_rate)} step={0.001} disabled={running || project.read_only} onChange={setLearningRate} />}
           {supportsParameter("batch_size") && <NumberField label={ui("Batch size", "Размер пакета")} value={batchSize} {...parameterBounds("batch_size", selectedModel?.parameter_constraints.batch_size)} step={1} disabled={running || project.read_only} onChange={setBatchSize} />}
@@ -990,26 +1000,26 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
           {supportsParameter("n_estimators") && <NumberField label={ui("Trees / estimators", "Число деревьев")} value={nEstimators} {...parameterBounds("n_estimators", selectedModel?.parameter_constraints.n_estimators)} step={1} disabled={running || project.read_only} onChange={setNEstimators} />}
           {supportsParameter("max_depth") && <label className="field-label">{ui("Maximum depth", "Максимальная глубина")}<input aria-label={ui("Maximum depth", "Максимальная глубина")} type="number" min={parameterBounds("max_depth", selectedModel?.parameter_constraints.max_depth).min} max={parameterBounds("max_depth", selectedModel?.parameter_constraints.max_depth).max} value={maxDepth ?? ""} placeholder={ui("unlimited", "без ограничения")} disabled={running || project.read_only} onChange={(event) => setMaxDepth(event.target.value === "" ? null : Number(event.target.value))} /></label>}
           {supportsParameter("hidden_units") && <NumberField label={ui("Hidden units", "Нейронов в скрытом слое")} value={hiddenUnits} {...parameterBounds("hidden_units", selectedModel?.parameter_constraints.hidden_units)} step={1} disabled={running || project.read_only} onChange={setHiddenUnits} />}
-          <label className="field-label">{ui("Study seeds", "Seed эксперимента")}<input aria-label={ui("Study seeds", "Seed эксперимента")} aria-invalid={Boolean(studySeedValidation.error)} aria-describedby="study-seeds-help" value={seedList} disabled={running || project.read_only} onChange={(event) => setSeedList(event.target.value)} /></label>
+          <label className="field-label">{ui("Study seeds", "Случайные зёрна эксперимента")}<input aria-label={ui("Study seeds", "Seed эксперимента")} aria-invalid={Boolean(studySeedValidation.error)} aria-describedby="study-seeds-help" value={seedList} disabled={running || project.read_only} onChange={(event) => setSeedList(event.target.value)} /></label>
           <label className="field-label">{ui("Study randomness protocol", "Что меняется между запусками")}<select aria-label={ui("Study randomness protocol", "Что меняется между запусками")} value={studyMode} disabled={running || project.read_only} onChange={(event) => setStudyMode(event.target.value as typeof studyMode)}><option value="TRAINING_VARIABILITY">{ui("Training variability (fixed split)", "Обучение (разбиение фиксировано)")}</option><option value="SPLIT_VARIABILITY">{ui("Split variability (fixed training seed)", "Разбиение (seed обучения фиксирован)")}</option><option value="COMBINED_VARIABILITY">{ui("Combined variability", "Обучение и разбиение")}</option></select></label>
           <label className="field-label">{ui("Study execution backend", "Среда выполнения")}<select aria-label={ui("Study execution backend", "Среда выполнения")} value={executionBackendKey} disabled={running || project.read_only || executionBackendStatus !== "loaded" || !executionBackends.length} onChange={(event) => setExecutionBackendKey(event.target.value)}>{executionBackends.map((backend) => <option key={backend.identity.key} value={backend.identity.key}>{backend.identity.key} · {backend.identity.provider}</option>)}</select></label>
         </div>
         <p id="seed-input-help" className={seed === null || splitSeed === null ? "error" : "property-description"} role={seed === null || splitSeed === null ? "alert" : undefined}>{ui("Both seed fields require whole numbers from 0 to 4294967295. Blank, fractional and negative values are not submitted.", "Оба seed — целые числа от 0 до 4294967295.")}</p>
-        {executionBackendStatus === "loading" && <p role="status">Checking available Study execution backends…</p>}
-        {executionBackendStatus === "error" && <div className="error" role="alert" data-testid="execution-backend-catalog-error"><strong>Could not verify Study execution backends.</strong> {executionBackendError} <Button view="outlined" size="s" onClick={() => setExecutionBackendReload((current) => current + 1)}>Retry backend check</Button></div>}
-        {executionBackendStatus === "loaded" && executionBackends.length === 0 && <p role="status">No Study execution backend is currently available.</p>}
-        {splitContractRecovery && <div className="error" role="alert" data-testid="split-contract-recovery"><strong>SplitContract save is uncertain; training is paused.</strong><p>{splitContractRecovery.error}</p><Button view="outlined" disabled={recoveringSplitContract} onClick={recoverSplitContract}>Retry exact SplitContract lookup</Button>{splitContractRecovery.notFound && <Button view="outlined" disabled={recoveringSplitContract || running || project.read_only} onClick={explicitlyRepeatSplitContract}>Explicitly repeat these exact split settings</Button>}</div>}
-        {!splitSelectionMatchesFrozenContract && !splitContractRecovery && <p className="error" role="status">The selected split settings do not match a frozen SplitContract. Single-run training and fixed-split Studies require a matching contract; varying-split Studies use their declared RANDOM seeds instead.</p>}
-        {studyMode !== "TRAINING_VARIABILITY" && <p className="info-message" role="status">This Study varies RANDOM split membership. Its runs do not reuse the project's active SplitContract; that frozen contract remains available for single runs and fixed-split Studies. Case-level Stability agreement is not claimed for unmatched validation rows.</p>}
-        {studyMode !== "TRAINING_VARIABILITY" && splitFamily !== "RANDOM" && <p className="error" role="status">Choose RANDOM split family for this Study protocol; declared group, temporal and holdout contracts cannot be silently applied to varying random splits.</p>}
+        {executionBackendStatus === "loading" && <p role="status">{ui("Checking available Study execution backends…", "Проверка среды эксперимента…")}</p>}
+        {executionBackendStatus === "error" && <div className="error" role="alert" data-testid="execution-backend-catalog-error"><strong>{ui("Could not verify Study execution backends.", "Не удалось проверить среды эксперимента.")}</strong> {executionBackendError} <Button view="outlined" size="s" onClick={() => setExecutionBackendReload((current) => current + 1)}>{ui("Retry backend check", "Повторить проверку среды")}</Button></div>}
+        {executionBackendStatus === "loaded" && executionBackends.length === 0 && <p role="status">{ui("No Study execution backend is currently available.", "Нет доступной среды выполнения эксперимента.")}</p>}
+        {splitContractRecovery && <div className="error" role="alert" data-testid="split-contract-recovery"><strong>{ui("SplitContract save is uncertain; training is paused.", "Сохранение разбиения не подтверждено. Обучение приостановлено.")}</strong><p>{splitContractRecovery.error}</p><Button view="outlined" disabled={recoveringSplitContract} onClick={recoverSplitContract}>{ui("Retry exact SplitContract lookup", "Найти сохранённое разбиение")}</Button>{splitContractRecovery.notFound && <Button view="outlined" disabled={recoveringSplitContract || running || project.read_only} onClick={explicitlyRepeatSplitContract}>{ui("Explicitly repeat these exact split settings", "Повторить сохранение этого разбиения")}</Button>}</div>}
+        {!splitSelectionMatchesFrozenContract && !splitContractRecovery && <p className="error" role="status">{ui("The selected split settings do not match a frozen SplitContract. Single-run training and fixed-split Studies require a matching contract; varying-split Studies use their declared RANDOM seeds instead.", "Настройки не совпадают с сохранённым разбиением. Обычное обучение и серии с фиксированным разбиением требуют совпадения; серии с разными разбиениями используют заданные зерна RANDOM.")}</p>}
+        {studyMode !== "TRAINING_VARIABILITY" && <p className="info-message" role="status">{ui("This Study varies RANDOM split membership. Its runs do not reuse the project's active SplitContract; that frozen contract remains available for single runs and fixed-split Studies. Case-level Stability agreement is not claimed for unmatched validation rows.", "В этой серии меняется случайное разбиение. Сохранённое разбиение остаётся для обычного обучения и фиксированных серий. Согласие по отдельным строкам проверяется только на совпадающих примерах.")}</p>}
+        {studyMode !== "TRAINING_VARIABILITY" && splitFamily !== "RANDOM" && <p className="error" role="status">{ui("Choose RANDOM split family for this Study protocol; declared group, temporal and holdout contracts cannot be silently applied to varying random splits.", "Для этой серии выберите случайное разбиение. Групповое, временное и фиксированное разбиения нельзя использовать вместо него.")}</p>}
         <Button view="outlined" disabled={running || !!splitContractRecovery || project.read_only || splitEvidenceStatus !== "loaded" || splitContractAlreadyFrozen || splitSeed === null} onClick={freezeSplitContract} data-ruflex-action="split.freeze">{splitContractMutationInFlight ? ui("Freezing split…", "Сохранение разбиения…") : splitContractAlreadyFrozen ? ui("SplitContract frozen", "Разбиение сохранено") : ui(`Freeze ${splitFamily} SplitContract`, "Сохранить разбиение")}</Button>
         <section className="info-message" aria-label={ui("Training choices", "Варианты обучения")}>
           <strong>{ui("Choose how to start", "Выберите запуск")}</strong>
-          {uiLanguage === "en" ? <><p><strong>Run real training</strong> creates one fitted TrainingRun. Its training seed controls model fitting; the split seed controls row membership, even before an explicit SplitContract is saved.</p><p><strong>Run multi-seed study</strong> executes the distinct seeds listed above under the selected randomness protocol and preserves the per-seed results as a TrainingStudy. It requires at least three seeds.</p><p>For a fixed-split Study, listed seeds control fitting and the Split seed field is fixed. For split variability, listed seeds control row membership and the Single-run training seed field supplies the fixed training seed. Combined variability uses each listed seed for both.</p><p>Both paths use the declared training/validation workflow; opening this screen or changing settings does not start computation or unlock the test split.</p></> : <p>Один запуск или эксперимент от трёх seed. Seed обучения меняет модель, seed разбиения — состав выборок. Финальный тест не откроется автоматически.</p>}
+          {uiLanguage === "en" ? <><p><strong>Run real training</strong> creates one fitted TrainingRun. Its training seed controls model fitting; the split seed controls row membership, even before an explicit SplitContract is saved.</p><p><strong>Run multi-seed study</strong> executes the distinct seeds listed above under the selected randomness protocol and preserves the per-seed results as a TrainingStudy. It requires at least three seeds.</p><p>For a fixed-split Study, listed seeds control fitting and the Split seed field is fixed. For split variability, listed seeds control row membership and the Single-run training seed field supplies the fixed training seed. Combined variability uses each listed seed for both.</p><p>Both paths use the declared training/validation workflow; opening this screen or changing settings does not start computation or unlock the test split.</p></> : <p>Один запуск или серия от трёх зерен. Зерно обучения меняет модель, зерно разбиения — состав выборок. Финальный тест закрыт.</p>}
         </section>
         <p id="study-seeds-help" className={studySeedValidation.error ? "error" : "property-description"} role={studySeedValidation.error ? "alert" : undefined}>{studySeedValidation.error ?? ui("Enter 3–32 distinct whole-number seeds from 0 to 4294967295, separated by commas.", "Для эксперимента: от 3 до 32 разных seed через запятую.")}</p>
         <Button view="outlined" disabled={!canStartTraining || initialFitActive || running || project.read_only || (!pendingStudyRequest && (!!(studyJob && ["QUEUED", "RUNNING"].includes(studyJob.status)) || !!trainingRecovery || !!splitContractRecovery || !studySplitReady || splitEvidenceStatus !== "loaded" || catalogStatus !== "loaded" || !selectedModel || Boolean(studySeedValidation.error) || parameterErrors.length > 0 || (studyHydrationStatus !== "none" && studyHydrationStatus !== "available") || studyJobsStatus !== "loaded" || executionBackendStatus !== "loaded" || !executionBackends.some((backend) => backend.identity.key === executionBackendKey)))} onClick={trainStudy} data-ruflex-action="study.start">{running ? ui("Training…", "Обучение…") : pendingStudyRequest ? ui("Retry same Study request", "Повторить запрос эксперимента") : ui("Run multi-seed study", "Запустить эксперимент")}</Button>
-        {pendingStudyRequest && !running && <p role="status">Study submission status is uncertain. Retry uses the same request ID and frozen configuration; it will recover the existing job or safely report a mismatch.</p>}
+        {pendingStudyRequest && !running && <p role="status">{ui("Study submission status is uncertain. Retry uses the same request ID and frozen configuration; it will recover the existing job or safely report a mismatch.", "Отправка эксперимента не подтверждена. Повторный запрос использует прежний ID и сохранённые настройки, чтобы найти задачу или сообщить о несовпадении.")}</p>}
         </details>
         {uiLanguage === "ru" && studyJob && <div className={studyJob.status === "FAILED" ? "error" : "info-message"} data-testid="study-job-summary">
           <strong>{studyJob.dataset_fingerprint && studyJob.dataset_fingerprint !== dataset.contract.dataset_fingerprint ? "Предыдущий эксперимент" : "Сохранённый эксперимент"}: {({ FAILED: "завершился ошибкой", CANCELLED: "отменён", SUCCEEDED: "завершён", RUNNING: "выполняется", QUEUED: "ожидает запуска" } as Record<string, string>)[studyJob.status] ?? studyJob.status}</strong>
@@ -1021,44 +1031,45 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
           <details><summary>Технические подробности запуска</summary><p>{studyJob.error}</p>{studyJob.seed_states.map((state, i) => <p key={i}>Запуск {i + 1}: {state.status}{state.error && <> — {trainingErrorText(state.error)}<br /><code>{state.error}</code></>}</p>)}</details>
         </div>}
         {uiLanguage === "en" && <>
-        {studyJob && <div className="info-message"><strong>Study job {studyJob.status}</strong> · {studyJob.execution_backend_key ?? studyJob.execution_backend} · {studyJob.seed_states.map((state) => `split ${state.split_seed ?? "unrecorded"} / train ${state.training_seed ?? state.seed}: ${state.status}`).join(" · ")} {(["QUEUED", "RUNNING"].includes(studyJob.status) && !studyJob.cancel_requested) && <><Button view="flat" size="s" disabled={running || initialFitActive} onClick={resumeStudy} data-ruflex-action="study.resume">Resume persisted study</Button><Button view="flat" size="s" disabled={cancellingStudy} onClick={cancelStudy} data-ruflex-action="study.cancel">{cancellingStudy ? "Requesting cancellation…" : "Cancel study"}</Button></>} {studyJob.cancel_requested && ["QUEUED", "RUNNING"].includes(studyJob.status) && <small role="status">Cancellation requested. The active seed fit may finish; remaining seeds will not start, and this job cannot be resumed.</small>} {studyJob.recovery_note && <small>{studyJob.recovery_note}</small>}{studyJobPollError && <div className="error" role="alert"><strong>Study status could not be refreshed.</strong> {studyJobPollError} <Button view="outlined" size="s" disabled={running} onClick={retryStudyStatus}>Retry Study status</Button></div>}</div>}
-        {studyJob?.status === "CANCELLED" && <p className="property-description">This StudyJob is terminal and cannot be resumed. Seed fits completed before cancellation remain persisted; starting another Study creates new fits.</p>}
-        {studyJob?.status === "FAILED" && <p className="property-description">This StudyJob is terminal and did not produce a selected TrainingStudy. Review the per-seed errors before starting another set of fits.</p>}
-        {studyJob?.error && <p className="error" role="alert">StudyJob error: {studyJob.error}</p>}
-        {studyJob?.seed_states.map((state, index) => state.error ? <p className="error" role="alert" key={`${studyJob.job_id}-${index}`}>Split {state.split_seed ?? "unrecorded"} / train {state.training_seed ?? state.seed}: {trainingErrorText(state.error)}</p> : null)}
+        {studyJob && <div className="info-message"><strong>{ui("Study job ", "Задача эксперимента ")}{studyJob.status}</strong> · {studyJob.execution_backend_key ?? studyJob.execution_backend} · {studyJob.seed_states.map((state) => `split ${state.split_seed ?? "unrecorded"} / train ${state.training_seed ?? state.seed}: ${state.status}`).join(" · ")} {(["QUEUED", "RUNNING"].includes(studyJob.status) && !studyJob.cancel_requested) && <><Button view="flat" size="s" disabled={running || initialFitActive} onClick={resumeStudy} data-ruflex-action="study.resume">{ui("Resume persisted study", "Продолжить сохранённый эксперимент")}</Button><Button view="flat" size="s" disabled={cancellingStudy} onClick={cancelStudy} data-ruflex-action="study.cancel">{cancellingStudy ? "Requesting cancellation…" : "Cancel study"}</Button></>} {studyJob.cancel_requested && ["QUEUED", "RUNNING"].includes(studyJob.status) && <small role="status">{ui("Cancellation requested. The active seed fit may finish; remaining seeds will not start, and this job cannot be resumed.", "Запрошена отмена. Текущее обучение может завершиться; остальные не начнутся. Продолжить эту задачу нельзя.")}</small>} {studyJob.recovery_note && <small>{studyJob.recovery_note}</small>}{studyJobPollError && <div className="error" role="alert"><strong>{ui("Study status could not be refreshed.", "Не удалось обновить состояние эксперимента.")}</strong> {studyJobPollError} <Button view="outlined" size="s" disabled={running} onClick={retryStudyStatus}>{ui("Retry Study status", "Повторить проверку состояния")}</Button></div>}</div>}
+        {studyJob?.status === "CANCELLED" && <p className="property-description">{ui("This StudyJob is terminal and cannot be resumed. Seed fits completed before cancellation remain persisted; starting another Study creates new fits.", "Задача завершена и не возобновляется. Завершённые до отмены обучения сохранены. Новый эксперимент создаст новые обучения.")}</p>}
+        {studyJob?.status === "FAILED" && <p className="property-description">{ui("This StudyJob is terminal and did not produce a selected TrainingStudy. Review the per-seed errors before starting another set of fits.", "Задача завершилась без выбранного результата. Проверьте ошибки отдельных запусков.")}</p>}
+        {studyJob?.error && <p className="error" role="alert">{ui("StudyJob error: ", "Ошибка эксперимента: ")}{studyJob.error}</p>}
+        {studyJob?.seed_states.map((state, index) => state.error ? <p className="error" role="alert" key={`${studyJob.job_id}-${index}`}>{ui("Split ", "Разбиение ")}{state.split_seed ?? "unrecorded"}{ui(" / train ", " / обучение ")}{state.training_seed ?? state.seed}: {trainingErrorText(state.error)}</p> : null)}
         </>}
-        {splitEvidenceStatus === "loading" && <div role="status">Checking saved split provenance before enabling training…</div>}
-        {splitEvidenceStatus === "error" && <div className="error" role="alert"><strong>Saved split provenance is unavailable.</strong> Training is blocked rather than falling back to an unverified split. {splitEvidenceError} <Button view="outlined" size="s" onClick={() => setSplitEvidenceReload((current) => current + 1)}>Retry saved split check</Button></div>}
-        {project.read_only && <div className="info-message">Read-only projects cannot start training runs.</div>}
+        {splitEvidenceStatus === "loading" && <div role="status">{ui("Checking saved split provenance before enabling training…", "Проверка сохранённого разбиения…")}</div>}
+        {splitEvidenceStatus === "error" && <div className="error" role="alert"><strong>{ui("Saved split provenance is unavailable.", "Сведения о разбиении недоступны.")}</strong>{ui(" Training is blocked rather than falling back to an unverified split. ", " Обучение заблокировано до проверки разбиения. ")}{splitEvidenceError} <Button view="outlined" size="s" onClick={() => setSplitEvidenceReload((current) => current + 1)}>{ui("Retry saved split check", "Повторить проверку разбиения")}</Button></div>}
+        {project.read_only && <div className="info-message">{ui("Read-only projects cannot start training runs.", "В режиме чтения обучение недоступно.")}</div>}
       </section>
 
-      <section className="training-result-panel">
-        {!run || !option ? <EmptyState title={ui("No training run yet", "Модель ещё не обучена")}>{ui("Start a run to produce a model artifact and validation evidence. Epoch-wise trajectories appear only when the estimator records them.", "Выберите модель и нажмите «Обучить модель». Здесь появятся результат и оценки качества.")}</EmptyState> : <>
-          <h3 data-testid="trained-model-name">{ui("Saved result", "Сохранённый результат")}: {ui(catalog.find((entry) => entry.training_model_kinds.includes(run.model_kind))?.display_name ?? run.model_kind, modelNameRu(run.model_kind, run.task ?? datasetTask))}</h3>
+      <section className="training-result-panel" id="mint-training-result" tabIndex={-1}>
+        {!run || !option ? <EmptyState title={ui("No training run yet", "Модель ещё не обучена")}>{ui("Start a run to produce a model artifact and validation evidence. Epoch-wise trajectories appear only when the estimator records them.", "После обучения здесь появятся метрики и графики.")}</EmptyState> : <>
+          <h3 data-testid="trained-model-name" data-run-id={run.run_id}>{running || error ? ui("Previous result", "Предыдущий результат") : ui("Saved result", "Сохранённый результат")}: {ui(catalog.find((entry) => entry.training_model_kinds.includes(run.model_kind))?.display_name ?? run.model_kind, modelNameRu(run.model_kind, run.task ?? datasetTask))}</h3>
           {run.dataset_fingerprint !== dataset.contract.dataset_fingerprint ? <p className="info-message" role="status">{ui("This saved result belongs to a previous dataset. Train a model on the current dataset to continue.", "Этот результат относится к предыдущему набору данных. Обучите модель на текущем наборе, чтобы продолжить.")}</p> : run.model_kind !== trainingModelKind && <p className="info-message" role="status">{ui("This result belongs to the previously trained model. The model selected in the form has not been trained yet.", "Показан предыдущий результат. Модель, выбранная в настройках, ещё не обучена.")}</p>}
+          {run.model_kind === "flat_neuro_fuzzy" && run.model_spec?.membership_kind === "sigmoid" && <FlatRunInspector key={`${project.session_id}:${run.run_id}`} sessionId={project.session_id} run={run} theme={theme}/>}
           <div className="training-metric-summary">{((run.task ?? dataset.contract.task) === "binary_classification" ? ["f1", "accuracy"] : ["rmse", "mae"]).map((name) => <div key={name}><span>{name.toUpperCase()} · {ui("validation", "валидация")}</span><strong>{typeof run.validation_metrics?.[name] === "number" ? formatEvidenceNumber(run.validation_metrics[name]!, 4) : "—"}</strong></div>)}</div>
           <div className="form-actions">{onOpenAnalysis && <Button view="action" disabled={run.dataset_fingerprint !== dataset.contract.dataset_fingerprint} onClick={onOpenAnalysis}>{ui("Open analysis", "Перейти к анализу")}</Button>}{onOpenExplanation && <Button view="outlined" disabled={run.dataset_fingerprint !== dataset.contract.dataset_fingerprint} onClick={onOpenExplanation}>{ui("Explain prediction", "Объяснить прогноз")}</Button>}</div>
-          {run.model_kind === "decision_tree" && runCapabilitiesStatus === "loading" && <p role="status">Checking exact tree-path support for this persisted run…</p>}
-          {run.model_kind === "decision_tree" && runCapabilitiesStatus === "error" && <div className="error" role="alert"><strong>Could not verify saved run capabilities.</strong> {runCapabilitiesError} Exact tree-path actions remain unavailable until this run is checked. <Button view="outlined" size="s" onClick={() => setRunCapabilitiesReload((current) => current + 1)}>Retry run capability check</Button></div>}
+          {run.model_kind === "decision_tree" && runCapabilitiesStatus === "loading" && <p role="status">{ui("Checking exact tree-path support for this persisted run…", "Проверка доступности пути дерева…")}</p>}
+          {run.model_kind === "decision_tree" && runCapabilitiesStatus === "error" && <div className="error" role="alert"><strong>{ui("Could not verify saved run capabilities.", "Не удалось проверить возможности сохранённой модели.")}</strong> {runCapabilitiesError}{ui(" Exact tree-path actions remain unavailable until this run is checked. ", " Путь дерева недоступен до проверки модели. ")}<Button view="outlined" size="s" onClick={() => setRunCapabilitiesReload((current) => current + 1)}>{ui("Retry run capability check", "Повторить проверку модели")}</Button></div>}
           {hasMeasuredTrajectory(run) && <div className="run-summary-strip">
-            <div><span>Epoch 0</span><strong>{run.trajectory[0]?.validation_loss === null || run.trajectory[0]?.validation_loss === undefined ? "—" : formatEvidenceNumber(run.trajectory[0].validation_loss, 5)}</strong></div>
-            <div><span>Best epoch</span><strong>{run.training_summary.best_epoch ?? "—"}</strong></div>
-            <div><span>Epochs ran</span><strong>{run.training_summary.epochs_ran ?? "—"}</strong></div>
-            <div><span>Best {run.training_summary.monitor_name ?? "validation metric"}</span><strong>{typeof run.training_summary.best_monitor_value === "number" ? formatEvidenceNumber(run.training_summary.best_monitor_value, 5) : "—"}</strong></div>
+            <div><span>{ui("Epoch 0", "Начальная ошибка")}</span><strong>{run.trajectory[0]?.validation_loss === null || run.trajectory[0]?.validation_loss === undefined ? "—" : formatEvidenceNumber(run.trajectory[0].validation_loss, 5)}</strong></div>
+            <div><span>{ui("Best epoch", "Лучшая эпоха")}</span><strong>{run.training_summary.best_epoch ?? "—"}</strong></div>
+            <div><span>{ui("Epochs ran", "Эпох выполнено")}</span><strong>{run.training_summary.epochs_ran ?? "—"}</strong></div>
+            <div><span>{ui(`Best ${run.training_summary.monitor_name ?? "validation metric"}`, "Лучшая ошибка валидации")}</span><strong>{typeof run.training_summary.best_monitor_value === "number" ? formatEvidenceNumber(run.training_summary.best_monitor_value, 5) : "—"}</strong></div>
           </div>}
           {hasMeasuredTrajectory(run)
-            ? <ChartSurface title="Training trajectory · epoch 0 included" option={option} theme={theme} />
+            ? <ChartSurface title={ui("Training trajectory · epoch 0 included", "Кривая обучения")} option={option} theme={theme} />
             : <p className="scientific-note">{ui("This estimator does not provide measured epoch-wise history; validation metrics remain available.", "Для этой модели история по эпохам не предусмотрена. Оценки качества показаны выше.")}</p>}
           <details className="run-provenance training-details"><summary>{ui("Saved model details", "Сведения о сохранённой модели")}</summary><div className="run-provenance-values">
-            <StatusBadge tone="success">model artifact persisted</StatusBadge>
+            <StatusBadge tone="success">{ui("model artifact persisted", "Модель сохранена")}</StatusBadge>
             <code>{run.model_artifact_sha256.slice(0, 24)}…</code>
-            {run.adapter_key && run.adapter_version && <><StatusBadge tone="info">runtime adapter</StatusBadge><code data-testid="run-adapter-identity">{run.adapter_key}@{run.adapter_version}</code></>}
-            {run.preprocessing_artifact_sha256 && <><StatusBadge tone="success">train-only preprocessing persisted</StatusBadge><code>{run.preprocessing_artifact_sha256.slice(0, 24)}…</code></>}
-            {run.transform_pipeline_id && <><StatusBadge tone="success">transform pipeline frozen</StatusBadge><code>{run.transform_pipeline_id.slice(0, 12)}…</code></>}
-            {run.leakage_audit_id && <><StatusBadge tone="success">leakage audit persisted</StatusBadge><code>{run.leakage_audit_id.slice(0, 12)}…</code></>}
-            <span>split seed {run.split_seed ?? run.split.split_seed}</span>
-            <span>training seed {run.training_seed ?? run.seed}</span>
-            <span>{run.split.train_count}/{run.split.validation_count}/{run.split.test_count} rows</span>
+            {run.adapter_key && run.adapter_version && <><StatusBadge tone="info">{ui("runtime adapter", "Адаптер")}</StatusBadge><code data-testid="run-adapter-identity">{run.adapter_key}@{run.adapter_version}</code></>}
+            {run.preprocessing_artifact_sha256 && <><StatusBadge tone="success">{ui("train-only preprocessing persisted", "Предобработка по обучающей выборке сохранена")}</StatusBadge><code>{run.preprocessing_artifact_sha256.slice(0, 24)}…</code></>}
+            {run.transform_pipeline_id && <><StatusBadge tone="success">{ui("transform pipeline frozen", "Преобразования зафиксированы")}</StatusBadge><code>{run.transform_pipeline_id.slice(0, 12)}…</code></>}
+            {run.leakage_audit_id && <><StatusBadge tone="success">{ui("leakage audit persisted", "Проверка утечки данных сохранена")}</StatusBadge><code>{run.leakage_audit_id.slice(0, 12)}…</code></>}
+            <span>{ui("split seed ", "Зерно разбиения ")}{run.split_seed ?? run.split.split_seed}</span>
+            <span>{ui("training seed ", "Зерно обучения ")}{run.training_seed ?? run.seed}</span>
+            <span>{run.split.train_count}/{run.split.validation_count}/{run.split.test_count}{ui(" rows", " Строк")}</span>
           </div></details>
           {run.model_kind === "mlp" && <details className="data-governance-evidence" data-testid="mlp-run-summary">
             <summary>{ui("Saved MLP configuration", "Сохранённая конфигурация MLP")}</summary>
@@ -1071,33 +1082,33 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
             <p className="scientific-note">{ui("Occlusion and permutation SHAP describe this fitted model's predictions; they do not establish causal effects.", "Occlusion и permutation SHAP описывают предсказания обученной модели, но не доказывают причинное влияние признаков.")}</p>
           </details>}
           <details className="data-governance-evidence" data-testid="data-governance-evidence">
-            <summary>Data governance evidence</summary>
-            {dataEvidenceState === "loading" && <p role="status">Loading persisted split, preprocessing and leakage-audit evidence…</p>}
-            {dataEvidenceState === "error" && <div className="error" role="alert"><strong>Could not verify this run’s data-governance evidence.</strong> {dataEvidenceError ?? "The saved run references are not treated as verified."} <Button view="outlined" size="s" onClick={() => setDataEvidenceReload((current) => current + 1)}>Retry data evidence</Button></div>}
-            {dataEvidenceState === "idle" && <p>No persisted transform or leakage-audit evidence is linked to this run.</p>}
+            <summary>{ui("Data governance evidence","Подробности подготовки данных")}</summary>
+            {dataEvidenceState === "loading" && <p role="status">{ui("Loading persisted split, preprocessing and leakage-audit evidence…", "Загрузка сведений о разбиении, предобработке и утечке данных…")}</p>}
+            {dataEvidenceState === "error" && <div className="error" role="alert"><strong>{ui("Could not verify this run’s data-governance evidence.", "Не удалось проверить сведения о данных запуска.")}</strong> {dataEvidenceError ?? "The saved run references are not treated as verified."} <Button view="outlined" size="s" onClick={() => setDataEvidenceReload((current) => current + 1)}>{ui("Retry data evidence", "Повторить проверку данных")}</Button></div>}
+            {dataEvidenceState === "idle" && <p>{ui("No persisted transform or leakage-audit evidence is linked to this run.", "Для запуска не найдены сохранённые преобразования или проверка утечки.")}</p>}
             {dataEvidenceState === "loaded" && transformPipeline && leakageAudit && <>
               <dl className="compact-definition">
-                <dt>Split contract</dt><dd>{runSplitContract ? `${runSplitContract.family} · seed ${runSplitContract.split_seed}` : "No SplitContract linked; the run records its exact split seed and row identity"}</dd>
+                <dt>{ui("Split contract", "Разбиение")}</dt><dd>{runSplitContract ? `${runSplitContract.family} · seed ${runSplitContract.split_seed}` : "No SplitContract linked; the run records its exact split seed and row identity"}</dd>
                 {runSplitContract && <>
-                  <dt>Exact source rows</dt><dd>Train {runSplitContract.role_source_rows.train.length} · validation {runSplitContract.role_source_rows.validation.length} · locked test {runSplitContract.role_source_rows.test.length}</dd>
-                  <dt>Split identity</dt><dd><code>{runSplitContract.split_identity}</code></dd>
+                  <dt>{ui("Exact source rows", "Строки исходных данных")}</dt><dd>{ui("Train ", "Обучение ")}{runSplitContract.role_source_rows.train.length}{ui(" · validation ", " · валидация ")}{runSplitContract.role_source_rows.validation.length}{ui(" · locked test ", " · закрытый тест ")}{runSplitContract.role_source_rows.test.length}</dd>
+                  <dt>{ui("Split identity", "Идентификатор разбиения")}</dt><dd><code>{runSplitContract.split_identity}</code></dd>
                 </>}
-                <dt>Transform fit scope</dt><dd>{transformPipeline.fit_role} only · {transformPipeline.steps.length} persisted step(s)</dd>
-                <dt>Feature order</dt><dd>{transformPipeline.feature_order.join(", ") || "No features"}</dd>
-                <dt>Preprocessing artifact</dt><dd><code>{transformPipeline.preprocessing_artifact_sha256}</code></dd>
-                <dt>Leakage audit</dt><dd><StatusBadge tone={leakageAudit.status === "FAIL" ? "danger" : leakageAudit.status === "WARN" ? "warning" : "success"}>{leakageAudit.status}</StatusBadge> · {leakageAudit.rigor_profile} · {leakageAudit.findings.length} finding(s)</dd>
+                <dt>{ui("Transform fit scope", "Область подгонки преобразований")}</dt><dd>{transformPipeline.fit_role}{ui(" only · ", " только · ")}{transformPipeline.steps.length}{ui(" persisted step(s)", " сохранённых шагов")}</dd>
+                <dt>{ui("Feature order", "Порядок признаков")}</dt><dd>{transformPipeline.feature_order.join(", ") || "No features"}</dd>
+                <dt>{ui("Preprocessing artifact", "Файл предобработки")}</dt><dd><code>{transformPipeline.preprocessing_artifact_sha256}</code></dd>
+                <dt>{ui("Leakage audit", "Проверка утечки данных")}</dt><dd><StatusBadge tone={leakageAudit.status === "FAIL" ? "danger" : leakageAudit.status === "WARN" ? "warning" : "success"}>{leakageAudit.status}</StatusBadge> · {leakageAudit.rigor_profile} · {leakageAudit.findings.length}{ui(" finding(s)", " замечаний")}</dd>
               </dl>
-              <ol className="data-governance-steps">{transformPipeline.steps.map((step, index) => <li key={`${step.step_type}-${index}`}><strong>{step.step_type}</strong> · fit on {step.fit_role} · {step.input_columns.join(", ")} → {step.output_columns.join(", ")}</li>)}</ol>
-              {leakageAudit.findings.length > 0 ? <ul className="data-governance-findings">{leakageAudit.findings.map((finding, index) => <li key={`${finding.code}-${index}`}><strong>{finding.severity.toUpperCase()} · {finding.code}</strong><span>{finding.remediation}</span></li>)}</ul> : <p>No structural leakage findings were recorded by this audit.</p>}
+              <ol className="data-governance-steps">{transformPipeline.steps.map((step, index) => <li key={`${step.step_type}-${index}`}><strong>{step.step_type}</strong>{ui(" · fit on ", " · подгонка на ")}{step.fit_role} · {step.input_columns.join(", ")} → {step.output_columns.join(", ")}</li>)}</ol>
+              {leakageAudit.findings.length > 0 ? <ul className="data-governance-findings">{leakageAudit.findings.map((finding, index) => <li key={`${finding.code}-${index}`}><strong>{finding.severity.toUpperCase()} · {finding.code}</strong><span>{finding.remediation}</span></li>)}</ul> : <p>{ui("No structural leakage findings were recorded by this audit.", "Структурных признаков утечки не обнаружено.")}</p>}
               <p className="scientific-note">{leakageAudit.scientific_note}</p>
             </>}
           </details>
           {study && <>
             <ChartSurface title={`Validation ${study.selection_metric} across seeds`} option={studyDistributionOption(study)} theme={theme} />
             {study.seed_runs.some(hasMeasuredTrajectory)
-              ? <ChartSurface title="Validation-loss trajectories · epoch 0 included" option={studyTrajectoryOption(study)} theme={theme} />
-              : <p className="scientific-note">These estimators do not provide measured epoch-wise validation-loss history.</p>}
-            {statistics && <div className="run-summary-strip"><div><span>Mean</span><strong>{formatEvidenceNumber(statistics.mean, 5)}</strong></div><div><span>Median</span><strong>{formatEvidenceNumber(statistics.median, 5)}</strong></div><div><span>Std</span><strong>{formatEvidenceNumber(statistics.std, 5)}</strong></div><div><span>Min / max</span><strong>{formatEvidenceNumber(statistics.min, 5)} / {formatEvidenceNumber(statistics.max, 5)}</strong></div></div>}
+              ? <ChartSurface title={ui("Validation-loss trajectories · epoch 0 included", "Кривые ошибки валидации с эпохи 0")} option={studyTrajectoryOption(study)} theme={theme} />
+              : <p className="scientific-note">{ui("These estimators do not provide measured epoch-wise validation-loss history.", "Для этих моделей нет измерений ошибки по эпохам.")}</p>}
+            {statistics && <div className="run-summary-strip"><div><span>{ui("Mean", "Среднее")}</span><strong>{formatEvidenceNumber(statistics.mean, 5)}</strong></div><div><span>{ui("Median", "Медиана")}</span><strong>{formatEvidenceNumber(statistics.median, 5)}</strong></div><div><span>{ui("Std", "Стандартное отклонение")}</span><strong>{formatEvidenceNumber(statistics.std, 5)}</strong></div><div><span>{ui("Min / max", "Минимум / максимум")}</span><strong>{formatEvidenceNumber(statistics.min, 5)} / {formatEvidenceNumber(statistics.max, 5)}</strong></div></div>}
             <div className="info-message">{study.selection_reason}</div>
           </>}
           {run.model_kind === "decision_tree" && runCapabilitiesStatus === "loaded" && canExactTreePath && <section className="tree-path-panel">
@@ -1121,8 +1132,8 @@ export function ExperimentWorkspace({ project, dataset, datasetHydrationStatus =
         </>}
       </section>
     </div>
-    <details className="training-details" data-testid="model-capability-details"><summary>{ui("Model capabilities", "Возможности моделей")}</summary><div className="data-table-wrap" tabIndex={0} role="region" aria-label="Model adapter capabilities table"><table className="data-table"><thead><tr><th>model</th><th>family</th><th>available</th><th>capabilities</th><th>evidence boundary</th></tr></thead><tbody>{catalog.map((entry) => <tr key={entry.key}><td>{entry.display_name}</td><td>{entry.family}</td><td>{entry.available ? "available" : entry.unavailability_reason ?? "not available"}</td><td>{Object.entries(entry.capabilities).filter(([, value]) => value).map(([key]) => key).join(", ") || "—"}</td><td>{entry.limitations.join(" ") || "—"}</td></tr>)}</tbody></table></div></details>
-    <details className="training-details" open={!!study}><summary>{ui("Cross-run stability", "Стабильность между запусками")}</summary><StabilityLab key={project.session_id} project={project} study={study} theme={theme} onAnalysisChange={onStabilityAnalysisChange} onPolicyChange={onStabilityGatePolicyChange} /></details>
+    <details className="training-details" id="mint-training-capabilities" tabIndex={-1} data-testid="model-capability-details"><summary>{ui("Model capabilities", "Возможности моделей")}</summary>{windowsAlpha && <p className="property-description">{ui("Windows qualification of additional model/task configurations is limited; inspect the adapter limitations below.", "Windows-квалификация дополнительных сочетаний модели и задачи ограничена; см. ограничения адаптеров ниже.")}</p>}<div className="data-table-wrap" tabIndex={0} role="region" aria-label={ui("Model adapter capabilities table", "Возможности моделей")}><table className="data-table"><thead><tr><th>{ui("model", "Модель")}</th><th>{ui("family", "Семейство")}</th><th>{ui("available", "Доступность")}</th><th>{ui("capabilities", "Возможности")}</th><th>{ui("evidence boundary", "Ограничения")}</th></tr></thead><tbody>{catalog.map((entry) => <tr key={entry.key}><td>{entry.display_name}</td><td>{entry.family}</td><td>{entry.available ? "available" : entry.unavailability_reason ?? "not available"}</td><td>{Object.entries(entry.capabilities).filter(([, value]) => value).map(([key]) => key).join(", ") || "—"}</td><td>{entry.limitations.join(" ") || "—"}</td></tr>)}</tbody></table></div></details>
+    <details className="training-details" id="mint-training-stability" tabIndex={-1} open={!!study}><summary>{ui("Cross-run stability", "Стабильность между запусками")}</summary><StabilityLab key={project.session_id} project={project} study={study} theme={theme} onAnalysisChange={onStabilityAnalysisChange} onPolicyChange={onStabilityGatePolicyChange} /></details>
     {error && <div className="error" role="alert">{error}</div>}
   </section>;
 }

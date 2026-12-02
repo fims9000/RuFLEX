@@ -44,6 +44,8 @@ def _source(root: Path, run_id: UUID) -> TrainingRun:
     run = load_training_run(root, run_id)
     if run.run_id != run_id or run.task != "regression" or run.model_kind != "flat_neuro_fuzzy":
         raise ValueError("Expert bounds require a native FlatNeuroFuzzy regression run.")
+    if run.model_spec.get("membership_kind", "gaussian") != "gaussian":
+        raise ValueError("Expert editing and continuation currently require Gaussian membership.")
     identity = resolve_run_adapter(run).descriptor.identity
     if (identity.key, identity.version, identity.provider) != ("native_flat_neuro_fuzzy", "1", "ruflex.builtin"):
         raise ValueError("Expert bounds require the native FlatNeuroFuzzy adapter.")

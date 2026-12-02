@@ -24,6 +24,13 @@ for (const task of ["binary_classification", "regression"] as const) {
     const next = page.getByRole("button", { name: "Далее: выбрать модель", exact: true });
     await expect(page.getByLabel("Роль столбца x")).toBeVisible();
     await expect(next).toBeEnabled();
+    await page.setViewportSize({ width: 640, height: 720 });
+    const scroll = page.locator(".workspace-scroll");
+    await scroll.evaluate((node) => { node.scrollTop = node.scrollHeight; });
+    await expect(next).toBeInViewport({ ratio: 1 });
+    await scroll.evaluate((node) => { node.scrollTop = 0; });
+    await expect(next).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize({ width: 1280, height: 850 });
     expect(writes).toBe(0); // Preview must not silently persist a scientific dataset.
     const confirmed = page.waitForResponse((r) => r.url().endsWith("/dataset/confirm"));
     await next.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });

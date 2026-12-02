@@ -1,3 +1,4 @@
+import { openDetails } from "./helpers/workspacePanels";
 import { expect, test } from "@playwright/test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -110,6 +111,7 @@ test("a late file inspection cannot replace the active inline CSV draft", async 
     buffer: Buffer.from("stale_id,stale_target\na,0\nb,1\n"),
   });
   await fileStarted;
+  await openDetails(page.locator("details.csv-editor"));
   await page.getByLabel("CSV data").fill("temperature,outcome\n10,0\n20,1\n");
   await page.getByRole("button", { name: "Inspect dataset", exact: true }).click();
   await expect(page.getByRole("combobox", { name: "Role for outcome" })).toBeVisible();

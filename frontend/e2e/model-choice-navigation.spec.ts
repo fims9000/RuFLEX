@@ -11,7 +11,7 @@ test("Models guides a new Russian-language user to data and then to trainable mo
   await page.getByRole("button", { name: "Создать проект" }).click();
   await page.getByRole("navigation", { name: "Разделы Studio" }).getByRole("button", { name: "Модели" }).click();
   await expect(page.getByTestId("model-route-guide")).toContainText("MLP");
-  await expect(page.getByText("Нет модели FIS", { exact: true })).toBeVisible();
+  await expect(page.getByText("Нечёткая система FIS", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Создать модель из данных" })).toHaveCount(0);
   await expect(page.getByText("No such file or directory")).toHaveCount(0);
   await page.getByRole("button", { name: "Сначала сохранить данные" }).click();

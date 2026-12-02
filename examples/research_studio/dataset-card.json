@@ -1,0 +1,38 @@
+{
+  "dataset": "Research Studio synthetic demonstration",
+  "kind": "synthetic, generated for UI demonstration, not empirical science",
+  "seed": 20261127,
+  "rows": 180,
+  "groups": 30,
+  "rowsPerGroup": 6,
+  "features": [
+    "load",
+    "speed",
+    "feed",
+    "pressure",
+    "ambient",
+    "damping",
+    "gain",
+    "elapsed"
+  ],
+  "target": "response",
+  "groupColumn": "batch_id",
+  "excludedFromFeatures": [
+    "batch_id"
+  ],
+  "units": "dimensionless",
+  "sha256": "2fcee15703423983dc2fa471ae77b7411ba8c04cf8c6341d230408167a7cb021",
+  "generation": "Independent groups: seven independent uniform(-1,1) rounded variables; elapsed j/5, j=0..5; response = 50+7*load+4*speed-3*feed+2*pressure^2+3*sin(pi*ambient/2)-4*damping+5*gain+10*elapsed+4*elapsed*load+Normal(0,0.3). Fixed Python random.Random seed. All features used in generating response; no guarantee of learned effect.",
+  "status": "NO_FIT_NO_SPLIT_NO_TEST",
+  "recommendedSplit": {
+    "mode": "GROUP",
+    "groupColumn": "batch_id",
+    "seed": 42,
+    "targetFractions": [
+      0.6,
+      0.2,
+      0.2
+    ]
+  },
+  "purpose": "Functional demonstration only; no claims about real-world accuracy or superiority."
+}

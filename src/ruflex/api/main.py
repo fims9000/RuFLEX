@@ -16,6 +16,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.routing import APIRoute
+from threading import Lock
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 from pydantic import ValidationError
 
@@ -23,7 +25,9 @@ from uuid import UUID
 from typing import Annotated, Any, Literal
 
 from ruflex.application.projects import ProjectError, ProjectReadOnlyError, ProjectService
-from ruflex.application.artifacts import ArtifactMetadata, ArtifactRecord, ArtifactRef, ArtifactStore
+from ruflex.application.artifacts import ArtifactIntegrityError, ArtifactMetadata, ArtifactRecord, ArtifactRef, ArtifactStore
+from ruflex.application.external_prediction import (ExternalPredictionReceipt, ExternalPredictionSummary, external_prediction_csv, list_external_predictions, load_external_prediction, run_external_prediction)
+from ruflex.application.dataset_statistics import TrainDatasetStatistics, train_dataset_statistics
 from ruflex.application.datasets import DataAuditReport, DatasetContract, DatasetProfile, LeakageAuditReport, SplitContract, TransformPipelineContract, build_dataset_contract, create_split_contract, inspect_dataset, list_leakage_audits, list_split_contracts, list_transform_pipeline_contracts, load_data_audit, load_dataset_contract, load_dataset_frame, load_dataset_profile, load_leakage_audit, load_split_contract, load_transform_pipeline_contract, persist_dataset_bytes, persist_dataset_contract, run_data_audit
 from ruflex.application.generalization import ContractFreezeError, ContractLintReport, GeneralizationContract, GeneralizationContractError, NoveltyAxis, ScopeClassification, ScopeRule, SliceAnalysis, SliceDefinition, classify_scope, create_generalization_contract, create_slice_analysis, freeze_generalization_contract, lint_generalization_contract, load_generalization_contract, load_latest_slice_analysis, persist_generalization_contract, recommend_split_families
 from ruflex.application.fis import FISError, create_default_fis, diagnose_fis, evaluate_fis, evaluate_response_surface, list_fis_revisions, load_fis, load_latest_trace, persist_fis, save_trace_artifact
@@ -33,6 +37,7 @@ from ruflex.application.capabilities import RunCapabilityNegotiation, negotiate_
 from ruflex.plugins import PluginDescriptor
 from ruflex.runtime import builtin_runtime_registry
 from ruflex.runtime.errors import RuntimeErrorBase, RuntimeNotFoundError
+from ruflex.domain.research import ResearchPlanInput
 from ruflex.domain.training import AnalysisComparison, AnalysisEvaluation, FinalTestEvaluation, CalibrationTransform, DecisionThresholdPolicy, StudyJob, TrainingRun, TrainingStudy, TreePathEvidence
 from ruflex.application.jobs import Job
 from ruflex.domain.evidence import ExplanationCheck, ExplanationContract
@@ -121,6 +126,12 @@ class InspectDatasetFileRequest(SessionRequest):
     content_base64: str = Field(min_length=1, max_length=8_000_000)
 
 
+class ExternalPredictionRequest(InspectDatasetFileRequest):
+    model_config = ConfigDict(extra="forbid")
+    run_id: UUID
+    external_data_confirmed: Literal[True]
+
+
 class DatasetInspection(BaseModel):
     profile: DatasetProfile
 
@@ -186,7 +197,7 @@ def _inspect_zip_workbook(raw: bytes) -> None:
         raise ValueError("XLSX is not a valid ZIP workbook.") from error
 
 
-def _read_dataset_upload(filename: str, content_base64: str) -> tuple[bytes, pd.DataFrame, str, str]:
+def _decode_dataset_upload(filename: str, content_base64: str) -> tuple[bytes, str, str]:
     try:
         raw = base64.b64decode(content_base64, validate=True)
     except ValueError as error:
@@ -197,16 +208,20 @@ def _read_dataset_upload(filename: str, content_base64: str) -> tuple[bytes, pd.
     if suffix == ".csv":
         if raw.startswith(b"PK\x03\x04"):
             raise ValueError("Dataset extension/content mismatch: CSV upload is a ZIP-based file.")
-        frame = pd.read_csv(BytesIO(raw))
         source_format, media_type = "csv", "text/csv"
     elif suffix == ".xlsx":
         if not raw.startswith(b"PK\x03\x04"):
             raise ValueError("Dataset extension/content mismatch: XLSX must be a ZIP-based workbook.")
         _inspect_zip_workbook(raw)
-        frame = pd.read_excel(BytesIO(raw))
         source_format, media_type = "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     else:
         raise ValueError("Product V1 dataset import accepts only .csv and .xlsx files.")
+    return raw, source_format, media_type
+
+
+def _read_dataset_upload(filename: str, content_base64: str) -> tuple[bytes, pd.DataFrame, str, str]:
+    raw, source_format, media_type = _decode_dataset_upload(filename, content_base64)
+    frame = pd.read_csv(BytesIO(raw)) if source_format == "csv" else pd.read_excel(BytesIO(raw))
     return raw, frame, source_format, media_type
 
 
@@ -265,12 +280,15 @@ class TrainModelRequest(SessionRequest):
     validation_fraction: float = Field(default=0.2, gt=0.0, lt=1.0)
     test_fraction: float = Field(default=0.2, ge=0.0, lt=1.0)
     max_rules: int = Field(default=8, ge=1, le=128)
+    membership_kind: Literal["gaussian", "sigmoid"] = "gaussian"
     n_estimators: int | None = Field(default=None, ge=1, le=5000)
     max_depth: int | None = Field(default=None, ge=1, le=1000)
     hidden_units: int = Field(default=32, ge=2, le=512)
 
     @model_validator(mode="after")
     def validate_split_fractions(self) -> "TrainModelRequest":
+        if self.membership_kind != "gaussian" and self.model_kind != "flat_neuro_fuzzy":
+            raise ValueError("Sigmoid membership is supported only by Flat NF.")
         if self.validation_fraction + self.test_fraction >= 1.0:
             raise ValueError("validation_fraction + test_fraction must leave a non-empty TRAIN fraction.")
         return self
@@ -449,6 +467,53 @@ project_service = ProjectService()
 service = WorkspaceSessionService(project_service)
 
 
+# The local Windows Alpha is a single-process, single-writer product. Serialize
+# session-bound requests against other HTTP writes and the existing local executor.
+# Cancellation uses its existing cooperative route; no worker is killed here.
+_alpha_guard = Lock()
+_alpha_writers: set[Path] = set()
+
+
+class AlphaProjectRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def guarded(request: Request):
+            if os.environ.get("RUFLEX_WINDOWS_ALPHA") != "1" or request.method != "POST":
+                return await handler(request)
+            path = request.url.path
+            # Only this request-owned preview is exempt from the writer gate.
+            # Its handler validates the session, then computes solely from the
+            # submitted FISSpec/axes/inputs; it never reads the active model or
+            # opens/writes an artifact. Keep every persisted operation guarded.
+            if path == "/api/projects/fis/response-surface":
+                return await handler(request)
+            try:
+                sid = request.path_params.get("session_id")
+                if not sid:
+                    body = await request.json()
+                    sid = body.get("session_id") if isinstance(body, dict) else None
+                root = service.get(UUID(str(sid))).project.root.resolve() if sid else None
+            except (ValueError, TypeError, ProjectError):
+                return await handler(request)  # existing typed request validation
+            if root is None:
+                return await handler(request)
+            from ruflex.application.execution import local_executor
+            with _alpha_guard:
+                if root in _alpha_writers or (not path.endswith("/cancel") and local_executor.project_active(root)):
+                    raise HTTPException(409, detail={"code": "PROJECT_BUSY", "message": "Дождитесь завершения текущей операции в проекте."})
+                _alpha_writers.add(root)
+            try:
+                return await handler(request)
+            finally:
+                with _alpha_guard:
+                    _alpha_writers.discard(root)
+        return guarded
+
+
+app.router.route_class = AlphaProjectRoute
+
+
 class ProjectSessionSummary(ProjectSummary):
     session_id: UUID
 
@@ -528,6 +593,8 @@ def _session_summary(session: WorkspaceSession) -> ProjectSessionSummary:
 
 
 def _require_trainable_model(model_kind: str, adapter_key: str | None = None) -> None:
+    if model_kind == "deep_fuzzy_feature_learning":
+        raise HTTPException(status_code=422, detail={"code": "CAPABILITY_UNAVAILABLE", "message": "Deep topology is configured and trained through the native Research Studio plan API."})
     registry = builtin_runtime_registry()
     try:
         adapter = registry.resolve_model_adapter(adapter_key) if adapter_key is not None else registry.resolve_training_model_kind(model_kind)
@@ -816,6 +883,19 @@ def get_dataset_state(session_id: UUID) -> DatasetState:
         raise HTTPException(status_code=404, detail="No confirmed dataset is stored in this project.") from error
     except (ValueError, OSError) as error:
         raise HTTPException(status_code=422, detail=f"Stored dataset could not be loaded: {error}") from error
+
+
+@app.get("/api/projects/{session_id}/dataset/statistics", response_model=TrainDatasetStatistics)
+def get_train_dataset_statistics(session_id: UUID, split_id: UUID | None = None, run_id: UUID | None = None) -> TrainDatasetStatistics:
+    from ruflex.application.training import TrainingError
+    try:
+        return train_dataset_statistics(service.get(session_id).project.root, split_id=split_id, run_id=run_id)
+    except ProjectError as error:
+        raise _project_error(error) from error
+    except FileNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Selected dataset, split, or run is unavailable.") from error
+    except (ValueError, OSError, KeyError, TypeError, RuntimeErrorBase, ArtifactIntegrityError, TrainingError) as error:
+        raise HTTPException(status_code=422, detail=f"TRAIN statistics unavailable: {error}") from error
 
 
 @app.post("/api/projects/dataset/splits", response_model=SplitContract, status_code=201)
@@ -1587,6 +1667,7 @@ def run_training(request: TrainModelRequest) -> TrainingRun:
             split_contract_id=(None if request.split_contract_id is None else str(request.split_contract_id)),
             rigor_profile=request.rigor_profile,
             max_rules=request.max_rules,
+            **({"membership_kind": request.membership_kind} if request.model_kind == "flat_neuro_fuzzy" else {}),
             n_estimators=request.n_estimators, max_depth=request.max_depth,
             hidden_units=request.hidden_units,
         )
@@ -1602,13 +1683,21 @@ def run_training(request: TrainModelRequest) -> TrainingRun:
         raise HTTPException(status_code=500, detail="Training persistence failed; verify run history before retrying.") from error
 
 
+def _alpha_verified_run(root, run):
+    if os.environ.get("RUFLEX_WINDOWS_ALPHA") == "1":
+        from ruflex.application.training import verify_training_model_artifact
+        if not verify_training_model_artifact(root, run):
+            raise HTTPException(422, detail={"code": "ARTIFACT_MISSING", "message": "Модель отсутствует или повреждена. Откройте резервную копию проекта."})
+    return run
+
+
 @app.get("/api/projects/{session_id}/training/latest", response_model=TrainingRun)
 def get_latest_training(session_id: UUID) -> TrainingRun:
     from ruflex.application.training import TrainingError, load_latest_training_run
 
     try:
         session = service.get(session_id)
-        return load_latest_training_run(session.project.root)
+        return _alpha_verified_run(session.project.root, load_latest_training_run(session.project.root))
     except ProjectError as error:
         raise _project_error(error) from error
     except FileNotFoundError as error:
@@ -1621,7 +1710,8 @@ def get_latest_training(session_id: UUID) -> TrainingRun:
 def get_training_runs(session_id: UUID) -> list[TrainingRun]:
     from ruflex.application.training import list_training_runs
     try:
-        return list_training_runs(service.get(session_id).project.root)
+        root = service.get(session_id).project.root
+        return [_alpha_verified_run(root, run) for run in list_training_runs(root)]
     except ProjectError as error:
         raise _project_error(error) from error
 
@@ -1630,7 +1720,8 @@ def get_training_runs(session_id: UUID) -> list[TrainingRun]:
 def get_training_run(session_id: UUID, run_id: UUID) -> TrainingRun:
     from ruflex.application.training import load_training_run
     try:
-        return load_training_run(service.get(session_id).project.root, run_id)
+        root = service.get(session_id).project.root
+        return _alpha_verified_run(root, load_training_run(root, run_id))
     except (ProjectError, FileNotFoundError, ValueError) as error:
         if isinstance(error, ProjectError):
             raise _project_error(error) from error
@@ -1650,6 +1741,54 @@ def get_training_run_capabilities(session_id: UUID, run_id: UUID) -> RunCapabili
         raise _project_error(error) from error
     except (FileNotFoundError, ValueError) as error:
         raise HTTPException(status_code=404, detail=f"Training run not found: {run_id}") from error
+
+
+@app.post("/api/projects/external-predictions", response_model=ExternalPredictionReceipt, status_code=201)
+def create_external_prediction(request: ExternalPredictionRequest) -> ExternalPredictionReceipt:
+    import csv
+    import pickle
+    from openpyxl.utils.exceptions import InvalidFileException
+    try:
+        session = service.get(request.session_id)
+        if session.project.read_only:
+            raise ProjectReadOnlyError("Project was opened read-only and cannot persist external predictions.")
+        raw, fmt, media_type = _decode_dataset_upload(request.filename, request.content_base64)
+        return run_external_prediction(session.project.root, run_id=request.run_id, raw=raw,
+                                       filename=request.filename, source_format=fmt, media_type=media_type)
+    except ProjectError as error:
+        raise _project_error(error) from error
+    except RuntimeErrorBase as error:
+        raise _runtime_error(error) from error
+    except (ValueError, TypeError, KeyError, IndexError, OSError, csv.Error, pickle.UnpicklingError,
+            InvalidFileException, zipfile.BadZipFile, ArtifactIntegrityError, RuntimeError, AttributeError, OverflowError) as error:
+        raise HTTPException(status_code=422, detail=f"External prediction unavailable: {error}") from error
+
+
+@app.get("/api/projects/{session_id}/external-predictions", response_model=list[ExternalPredictionSummary])
+def external_prediction_history(session_id: UUID) -> list[ExternalPredictionSummary]:
+    try:
+        return list_external_predictions(service.get(session_id).project.root)
+    except ProjectError as error:
+        raise _project_error(error) from error
+    except (ValueError, OSError, ArtifactIntegrityError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.get("/api/projects/{session_id}/external-predictions/{digest}", response_model=ExternalPredictionReceipt)
+def get_external_prediction(session_id: UUID, digest: str) -> ExternalPredictionReceipt:
+    try:
+        return load_external_prediction(service.get(session_id).project.root, digest)
+    except ProjectError as error:
+        raise _project_error(error) from error
+    except (ValueError, OSError, ArtifactIntegrityError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.get("/api/projects/{session_id}/external-predictions/{digest}/csv")
+def download_external_prediction(session_id: UUID, digest: str) -> Response:
+    receipt = get_external_prediction(session_id, digest)
+    return Response(content=external_prediction_csv(receipt), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="external-prediction-{receipt.result.prediction_id}.csv"'})
 
 
 @app.post("/api/projects/training/tree-path", response_model=TreePathEvidence, status_code=201)
@@ -1724,22 +1863,26 @@ def start_posthoc_explanation_job(request: CreatePosthocExplanationRequest) -> J
 
 @app.get("/api/projects/{session_id}/evidence/explanation-jobs/{job_id}", response_model=Job)
 def get_posthoc_explanation_job(session_id: UUID, job_id: UUID) -> Job:
-    from ruflex.application.jobs import load_job
+    from ruflex.application.evidence_jobs import get_evidence_job
     try:
-        return load_job(service.get(session_id).project.root, job_id)
+        return get_evidence_job(service.get(session_id).project.root, job_id)
     except ProjectError as error:
         raise _project_error(error) from error
-    except (ValueError, OSError, FileNotFoundError) as error:
-        raise HTTPException(status_code=404, detail=f"Explanation job not found: {job_id}") from error
+    except FileNotFoundError as error:
+        raise HTTPException(status_code=404, detail=f"Explanation job or output not found: {job_id}") from error
+    except (ValueError, OSError, KeyError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @app.get("/api/projects/{session_id}/evidence/explanation-jobs", response_model=list[Job])
 def list_posthoc_explanation_jobs(session_id: UUID) -> list[Job]:
-    from ruflex.application.jobs import list_jobs
+    from ruflex.application.evidence_jobs import list_explanation_jobs
     try:
-        return list_jobs(service.get(session_id).project.root, kind="explanation_generation")
+        return list_explanation_jobs(service.get(session_id).project.root)
     except ProjectError as error:
         raise _project_error(error) from error
+    except (ValueError, OSError, KeyError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @app.post("/api/projects/{session_id}/evidence/jobs/{job_id}/cancel", response_model=Job)
@@ -2109,6 +2252,7 @@ def run_multi_seed_training_study(request: MultiSeedStudyRequest) -> TrainingStu
             learning_rate=request.learning_rate, batch_size=request.batch_size,
             patience=request.patience, validation_fraction=request.validation_fraction,
             test_fraction=request.test_fraction, max_rules=request.max_rules,
+            **({"membership_kind": request.membership_kind} if request.model_kind == "flat_neuro_fuzzy" else {}),
             split_contract_id=(None if request.split_contract_id is None else str(request.split_contract_id)),
             n_estimators=request.n_estimators, max_depth=request.max_depth,
             hidden_units=request.hidden_units,
@@ -2127,7 +2271,7 @@ def start_multi_seed_study_job(request: MultiSeedStudyRequest) -> StudyJob:
         _require_trainable_model(request.model_kind, request.adapter_key)
         if session.project.read_only:
             raise ProjectReadOnlyError("Project was opened read-only and cannot start a study.")
-        return start_study_job(session.project.root, client_request_id=request.client_request_id, name=request.name, model_kind=request.model_kind, seeds=request.seeds, selection_metric=request.selection_metric, randomness_protocol=request.randomness_protocol, split_seed=request.split_seed, training_seed=request.training_seed, normalization=request.normalization, execution_backend_key=request.execution_backend_key, adapter_key=request.adapter_key, split_contract_id=(None if request.split_contract_id is None else str(request.split_contract_id)), max_epochs=request.max_epochs, learning_rate=request.learning_rate, batch_size=request.batch_size, patience=request.patience, validation_fraction=request.validation_fraction, test_fraction=request.test_fraction, max_rules=request.max_rules, n_estimators=request.n_estimators, max_depth=request.max_depth, hidden_units=request.hidden_units)
+        return start_study_job(session.project.root, client_request_id=request.client_request_id, name=request.name, model_kind=request.model_kind, seeds=request.seeds, selection_metric=request.selection_metric, randomness_protocol=request.randomness_protocol, split_seed=request.split_seed, training_seed=request.training_seed, normalization=request.normalization, execution_backend_key=request.execution_backend_key, adapter_key=request.adapter_key, split_contract_id=(None if request.split_contract_id is None else str(request.split_contract_id)), max_epochs=request.max_epochs, learning_rate=request.learning_rate, batch_size=request.batch_size, patience=request.patience, validation_fraction=request.validation_fraction, test_fraction=request.test_fraction, max_rules=request.max_rules, **({"membership_kind": request.membership_kind} if request.model_kind == "flat_neuro_fuzzy" else {}), n_estimators=request.n_estimators, max_depth=request.max_depth, hidden_units=request.hidden_units)
     except ProjectError as error:
         raise _project_error(error) from error
     except RuntimeErrorBase as error:
@@ -2623,6 +2767,8 @@ def get_latest_analysis_final_test(session_id: UUID) -> FinalTestEvaluation:
     except FileNotFoundError as error:
         raise HTTPException(status_code=404, detail="No final-test evaluation exists in this project.") from error
     except (TrainingError, ValueError) as error:
+        if str(error).startswith("USED_PARTIAL:"):
+            raise HTTPException(status_code=409, detail={"code": "TEST_ALREADY_OPENED", "message": "USED_PARTIAL: доступ к тесту уже зарегистрирован, завершённый результат не подтверждён. Повторный запуск и подбор запрещены."}) from error
         raise HTTPException(status_code=422, detail="Persisted final-test evidence is malformed or has mismatched identity.") from error
     except OSError as error:
         raise HTTPException(status_code=500, detail="Could not read the persisted final-test pointer or evidence.") from error
@@ -2836,3 +2982,129 @@ def freeze_contract(contract_id: UUID, request: SessionRequest) -> Generalizatio
         raise _project_error(error) from error
     except FileNotFoundError as error:
         raise HTTPException(status_code=404, detail="Generalization contract was not found.") from error
+
+
+class SaveResearchRequest(SessionRequest):
+    plan: ResearchPlanInput
+
+
+class ResearchActionRequest(SessionRequest):
+    experiment_id: UUID
+
+
+class ResearchFinalTestRequest(ResearchActionRequest):
+    confirmed: bool = False
+
+
+class ResearchInspectionRequest(ResearchActionRequest):
+    cell: str
+    source_row: int = Field(ge=0)
+
+
+class ResearchExplanationRequest(ResearchInspectionRequest):
+    method: Literal["occlusion", "shap", "tree_shap", "integrated_gradients", "gradient_shap"] = "occlusion"
+
+
+def _research_root(session_id: UUID, *, write: bool = False):
+    session = service.get(session_id)
+    if write and session.project.read_only:
+        raise ProjectReadOnlyError("Project was opened read-only.")
+    return session.project.root
+
+
+def _research_call(session_id, operation, *, write=False):
+    from ruflex.application.training import TrainingError
+    from ruflex.application.evidence import EvidenceError
+    from ruflex.application.artifacts import ArtifactIntegrityError
+    try:
+        return operation(_research_root(session_id, write=write))
+    except ProjectError as error:
+        raise _project_error(error) from error
+    except RuntimeErrorBase as error:
+        raise _runtime_error(error) from error
+    except FileNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except (ValueError, KeyError, TrainingError, EvidenceError, ArtifactIntegrityError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except OSError as error:
+        raise HTTPException(status_code=500, detail=f"Research Studio persistence failed: {error}") from error
+
+
+@app.post("/api/projects/research/plans", response_model=Job, status_code=201)
+def save_research_route(request: SaveResearchRequest):
+    from ruflex.application.research import save_experiment
+    return _research_call(request.session_id, lambda root: save_experiment(root, request.plan), write=True)
+
+
+@app.get("/api/projects/{session_id}/research/plans", response_model=list[Job])
+def list_research_route(session_id: UUID):
+    from ruflex.application.research import list_experiments
+    return _research_call(session_id, list_experiments)
+
+
+@app.get("/api/projects/{session_id}/research/plans/{experiment_id}")
+def get_research_route(session_id: UUID, experiment_id: UUID):
+    from ruflex.application.research import experiment_view
+    return _research_call(session_id, lambda root: experiment_view(root, experiment_id))
+
+
+@app.post("/api/projects/research/start", response_model=Job, status_code=202)
+def start_research_route(request: ResearchActionRequest):
+    from ruflex.application.research import start_experiment
+    return _research_call(request.session_id, lambda root: start_experiment(root, request.experiment_id), write=True)
+
+
+@app.post("/api/projects/research/final-test", response_model=Job, status_code=202)
+def final_research_route(request: ResearchFinalTestRequest):
+    from ruflex.application.research import open_final_test
+    return _research_call(request.session_id, lambda root: open_final_test(root, request.experiment_id, request.confirmed), write=True)
+
+
+@app.get("/api/projects/{session_id}/research/plans/{experiment_id}/cells/{cell}")
+def research_cell_route(session_id: UUID, experiment_id: UUID, cell: str):
+    from ruflex.application.research import cell_detail
+    return _research_call(session_id, lambda root: cell_detail(root, experiment_id, cell))
+
+
+@app.get("/api/projects/{session_id}/training/runs/{run_id}/fnf")
+def training_fnf_route(session_id: UUID, run_id: UUID):
+    from ruflex.application.research import flat_run_structure
+    from ruflex.application.training import load_training_run
+    return _research_call(session_id, lambda root: flat_run_structure(root, load_training_run(root, run_id)))
+
+
+@app.get("/api/projects/{session_id}/research/plans/{experiment_id}/cells/{cell}/fnf")
+def research_fnf_route(session_id: UUID, experiment_id: UUID, cell: str):
+    from ruflex.application.research import fnf_structure
+    return _research_call(session_id, lambda root: fnf_structure(root, experiment_id, cell))
+
+
+@app.get("/api/projects/{session_id}/research/plans/{experiment_id}/cells/{cell}/deep-inspection")
+def research_deep_inspection_route(session_id: UUID, experiment_id: UUID, cell: str, source_row: int):
+    from ruflex.application.research import deep_inspection
+    return _research_call(session_id, lambda root: deep_inspection(root, experiment_id, cell, source_row))
+
+
+@app.post("/api/projects/research/deep-inspection")
+def save_research_deep_inspection_route(request: ResearchInspectionRequest):
+    from ruflex.application.research import deep_inspection
+    return _research_call(request.session_id, lambda root: deep_inspection(root, request.experiment_id, request.cell, request.source_row, save=True), write=True)
+
+
+@app.get("/api/projects/{session_id}/research/plans/{experiment_id}/cells/{cell}/explanations")
+def research_saved_explanations_route(session_id: UUID, experiment_id: UUID, cell: str):
+    from ruflex.application.research import saved_explanations
+    return _research_call(session_id, lambda root: saved_explanations(root, experiment_id, cell))
+
+
+@app.post("/api/projects/research/explain")
+def research_explanation_route(request: ResearchExplanationRequest):
+    from ruflex.application.research import explain_cell
+    return _research_call(request.session_id, lambda root: explain_cell(root, request.experiment_id, request.cell, request.source_row, request.method), write=True)
+
+
+@app.post("/api/projects/research/export")
+def research_export_route(request: ResearchActionRequest):
+    from ruflex.application.research import export_experiment
+    payload, sha = _research_call(request.session_id, lambda root: export_experiment(root, request.experiment_id), write=True)
+    return Response(content=payload, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="research-{request.experiment_id}.zip"', "X-Artifact-SHA256": sha})

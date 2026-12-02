@@ -1,3 +1,4 @@
+import { setPanel } from "./helpers/workspacePanels";
 import { expect, test } from "@playwright/test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +25,7 @@ test("PRODUCT-13 recovers a persisted TRAIN-only Sugeno correction without refit
   await page.getByLabel("CSV data").fill(csv());
   await page.getByRole("button", { name: "Inspect dataset", exact: true }).click();
   await page.getByRole("button", { name: "Confirm dataset contract", exact: true }).click();
+  await setPanel(page, "explorer");
   await page.getByRole("button", { name: /New FIS from dataset/ }).click();
   await page.getByRole("button", { name: "Create FIS from dataset", exact: true }).click();
   await page.getByLabel("FIS family").selectOption("sugeno");
@@ -97,6 +99,7 @@ test("TRAIN-only correction completion preserves a newer Sugeno editor draft", a
   await page.getByLabel("CSV data").fill(csv());
   await page.getByRole("button", { name: "Inspect dataset", exact: true }).click();
   await page.getByRole("button", { name: "Confirm dataset contract", exact: true }).click();
+  await setPanel(page, "explorer");
   await page.getByRole("button", { name: /New FIS from dataset/ }).click();
   await page.getByRole("button", { name: "Create FIS from dataset", exact: true }).click();
   await page.getByLabel("FIS family").selectOption("sugeno");
@@ -144,6 +147,7 @@ test("an in-flight FIS save blocks a concurrent TRAIN-only expert refit", async 
   await page.getByLabel("CSV data").fill(csv());
   await page.getByRole("button", { name: "Inspect dataset", exact: true }).click();
   await page.getByRole("button", { name: "Confirm dataset contract", exact: true }).click();
+  await setPanel(page, "explorer");
   await page.getByRole("button", { name: /New FIS from dataset/ }).click();
   await page.getByRole("button", { name: "Create FIS from dataset", exact: true }).click();
   await page.getByLabel("FIS family").selectOption("sugeno");

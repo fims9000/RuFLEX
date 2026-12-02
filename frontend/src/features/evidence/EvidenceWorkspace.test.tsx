@@ -27,6 +27,7 @@ const { studioApi } = vi.hoisted(() => ({ studioApi: {
   cancelEvidenceJob: vi.fn(),
   startPosthocExplanationJob: vi.fn(),
   getPosthocExplanationJob: vi.fn(),
+  getExplanation: vi.fn(),
 } }));
 
 vi.mock("../../api", async (importOriginal) => ({ ...await importOriginal<typeof import("../../api")>(), studioApi }));
@@ -39,6 +40,7 @@ vi.mock("../../components/StudioPrimitives", () => ({
 vi.mock("../modelbuild/TraceWorkspace", () => ({ TraceWorkspace: () => <div /> }));
 
 import { EvidenceWorkspace } from "./EvidenceWorkspace";
+import { ProductApiError } from "../../api";
 
 const project = { session_id: "session", project_id: "project", name: "Test", description: null, root: "/tmp/test", schema_version: 1, read_only: false, modified_at: "2026-01-01T00:00:00Z" };
 const run = { run_id: "run-1", model_kind: "flat_neuro_fuzzy", task: "binary_classification", feature_columns: ["x"], validation_metrics: {}, prediction_preview: [], seed: 7 };
@@ -76,6 +78,7 @@ beforeEach(() => {
   studioApi.startVerificationBundleJob.mockReset();
   studioApi.cancelEvidenceJob.mockReset();
   studioApi.getPosthocExplanationJob.mockReset();
+  studioApi.getExplanation.mockReset();
   studioApi.startPosthocExplanationJob.mockReset();
 });
 
@@ -84,7 +87,7 @@ describe("EvidenceWorkspace persisted explanation jobs", () => {
     const categoricalRun = { ...run, feature_columns: ["job"], transform_pipeline_id: "pipeline-1", preprocessing_artifact_sha256: "a".repeat(64), dataset_fingerprint: "dataset-1" };
     const categoricalDataset = { contract: { dataset_fingerprint: "dataset-1" }, profile: { columns: [{ name: "job", semantic_type: "categorical" }] }, preview: [{ job: "engineer" }] };
     studioApi.getTransformPipeline.mockResolvedValue({ pipeline_id: "pipeline-1", preprocessing_artifact_sha256: "a".repeat(64), dataset_fingerprint: "dataset-1", fit_role: "TRAIN", feature_order: ["job"], steps: [{ step_type: "OrdinalEncoder", artifact_identity: "a".repeat(64), parameters: { categories: { job: { artist: 0, engineer: 1 } } } }] });
-    studioApi.startPosthocExplanationJob.mockRejectedValue(new Error("synthetic job stopped"));
+    studioApi.startPosthocExplanationJob.mockRejectedValue(new ProductApiError({code:"REQUEST_INVALID",status:422,detail:"synthetic job stopped"}));
     renderEvidence(null, null, categoricalRun, categoricalDataset);
 
     const chooser = await screen.findByRole("combobox", { name: "Evidence job" });
@@ -94,6 +97,7 @@ describe("EvidenceWorkspace persisted explanation jobs", () => {
     fireEvent.change(chooser, { target: { value: "1" } });
     fireEvent.click(screen.getByRole("button", { name: "Generate explanation" }));
     await waitFor(() => expect(studioApi.startPosthocExplanationJob).toHaveBeenCalledWith("session", "run-1", { job: 1 }, "occlusion", "local_executor"));
+    await screen.findByText("synthetic job stopped");
   });
 
   it("pauses categorical evidence when the saved encoder belongs to another run", async () => {
@@ -239,8 +243,30 @@ describe("EvidenceWorkspace persisted explanation jobs", () => {
     expect(studioApi.startAssuranceCaseJob).toHaveBeenCalledTimes(1);
   });
 
+  it.each([true, false])("recovers completed saved-job output only when its exact identity matches (%s)", async (matches) => {
+    const job = { job_id: "completed-job", kind: "explanation_generation", status: "succeeded", message: "Saved", error: null, output: { explanation_id: "saved-output" }, execution_backend_key: "local_executor", request: { run_id: "run-1", sample: { x: 0 }, method: "occlusion" } };
+    studioApi.listPosthocExplanationJobs.mockResolvedValue([job]);
+    studioApi.getExplanation.mockResolvedValue({ explanation_id: "saved-output", run_id: matches ? "run-1" : "different-run", family: "occlusion", sample: { x: 0 } });
+    renderEvidence();
+    const recover = await screen.findByRole("button", { name: "Recover saved job result" });
+    const generate = screen.getByRole("button", { name: "Generate explanation" });
+    expect(generate).toBeDisabled();
+    expect(screen.getByTestId("explanation-job-resume")).toHaveTextContent("Recover the saved job result.");
+    fireEvent.click(recover);
+    await waitFor(() => expect(studioApi.getExplanation).toHaveBeenCalledWith("session", "saved-output"));
+    expect(studioApi.getExplanation).toHaveBeenCalledTimes(1);
+    if (matches) {
+      await waitFor(() => expect(generate).toBeEnabled());
+      expect(screen.queryByTestId("explanation-job-resume")).not.toBeInTheDocument();
+    } else {
+      await waitFor(() => expect(screen.getByTestId("explanation-job-resume")).toHaveTextContent("Saved explanation identity mismatch."));
+      expect(generate).toBeDisabled();
+    }
+    expect(studioApi.startPosthocExplanationJob).not.toHaveBeenCalled();
+  });
+
   it("serializes exact saved-job resume before React rerenders", async () => {
-    const savedJob = { job_id: "job-saved", kind: "explanation_generation", status: "queued", message: "Queued", error: null, output: {} };
+    const savedJob = { job_id: "job-saved", kind: "explanation_generation", status: "queued", message: "Queued", error: null, output: {}, execution_backend_key: "local_executor", request: { run_id: "run-1", sample: { x: 0 }, method: "occlusion" } };
     studioApi.listPosthocExplanationJobs.mockResolvedValueOnce([savedJob] as never);
     studioApi.getPosthocExplanationJob.mockResolvedValueOnce({ ...savedJob, status: "failed", error: "worker stopped" } as never);
     renderEvidence();
@@ -255,7 +281,7 @@ describe("EvidenceWorkspace persisted explanation jobs", () => {
   });
 
   it("allows queued-job cancellation during polling but submits cancellation only once", async () => {
-    const queuedJob = { job_id: "job-cancel", kind: "explanation_generation", status: "queued", message: "Queued", error: null, output: {} };
+    const queuedJob = { job_id: "job-cancel", kind: "explanation_generation", status: "queued", message: "Queued", error: null, output: {}, execution_backend_key: "local_executor", request: { run_id: "run-1", sample: { x: 0 }, method: "occlusion" } };
     const cancelledJob = { ...queuedJob, status: "cancelled", message: "Cancellation requested" };
     let finishStatus!: (value: never) => void;
     let finishCancellation!: (value: never) => void;
@@ -283,8 +309,23 @@ describe("EvidenceWorkspace persisted explanation jobs", () => {
     expect(studioApi.cancelEvidenceJob).toHaveBeenCalledTimes(1);
   });
 
+  it("recovers an acknowledged saved job after a lost POST response without resubmitting", async () => {
+    const job = { job_id: "lost-response", kind: "explanation_generation", status: "queued", message: "Queued", error: null, output: {}, execution_backend_key: "local_executor", request: { run_id: "run-1", sample: { x: 0 }, method: "occlusion" } };
+    studioApi.listPosthocExplanationJobs.mockResolvedValueOnce([]).mockResolvedValueOnce([job] as never);
+    studioApi.startPosthocExplanationJob.mockRejectedValueOnce(new Error("response lost"));
+    studioApi.getPosthocExplanationJob.mockResolvedValueOnce({ ...job, status: "failed", error: "worker refused" } as never);
+    renderEvidence();
+    const generate = await screen.findByRole("button", { name: "Generate explanation" });
+    await waitFor(() => expect(generate).toBeEnabled());
+    fireEvent.click(generate);
+    await waitFor(() => expect(screen.getByTestId("explanation-job")).toHaveAttribute("data-job-id", job.job_id));
+    await waitFor(() => expect(screen.getByTestId("explanation-job")).toHaveAttribute("data-state", "failed"));
+    expect(studioApi.startPosthocExplanationJob).toHaveBeenCalledTimes(1);
+    expect(studioApi.getPosthocExplanationJob).toHaveBeenCalledWith("session", job.job_id);
+  });
+
   it("synchronously rejects duplicate explanation generation before React rerenders", async () => {
-    const queuedJob = { job_id: "job-1", kind: "explanation_generation", status: "queued", message: "Queued", error: null, output: {} };
+    const queuedJob = { job_id: "job-1", kind: "explanation_generation", status: "queued", message: "Queued", error: null, output: {}, execution_backend_key: "local_executor", request: { run_id: "run-1", sample: { x: 0 }, method: "occlusion" } };
     let finishStart!: (value: never) => void;
     studioApi.startPosthocExplanationJob.mockImplementationOnce(() => new Promise((resolve) => { finishStart = resolve as (value: never) => void; }));
     studioApi.getPosthocExplanationJob.mockRejectedValueOnce(new Error("job status temporarily unavailable"));

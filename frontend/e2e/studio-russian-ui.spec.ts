@@ -1,12 +1,13 @@
+import { mintVisual } from "./helpers/mintVisual";
 import { expect, test } from "@playwright/test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-test("основной маршрут Studio отображается по-русски", async ({ page }) => {
+test("основной маршрут Studio отображается по-русски", async ({ page }, testInfo) => {
   test.skip(process.env.VITE_RUFLEX_UI_LANG !== "ru", "Запуск: VITE_RUFLEX_UI_LANG=ru npx playwright test e2e/studio-russian-ui.spec.ts");
   await page.setViewportSize({ width: 920, height: 720 });
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Создайте или откройте проект" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Проекты" })).toBeVisible();
   await page.getByLabel("Папка проекта").fill(join(tmpdir(), `ruflex-russian-ui-${Date.now()}`));
   await page.getByLabel("Название проекта").fill("Проверка интерфейса");
   await page.getByRole("button", { name: "Создать проект" }).click();
@@ -16,7 +17,7 @@ test("основной маршрут Studio отображается по-ру�
   await expect(page.locator(".workspace-header")).toHaveCount(0);
   await expect(page.getByRole("navigation", { name: "Разделы Studio" }).getByRole("button", { name: "Обучение" })).toBeVisible();
   await page.mouse.move(0, 0);
-  await expect(page).toHaveScreenshot("studio-russian-920.png", { fullPage: true, animations: "disabled" });
+  await mintVisual(page, testInfo, "studio-russian-920.png");
   await page.getByRole("button", { name: "Показать свойства" }).click();
   await expect(page.getByTestId("project-integrity")).toBeVisible();
   await expect(page.getByTestId("project-integrity").getByText("Пройдено")).toBeVisible();
@@ -26,7 +27,7 @@ test("основной маршрут Studio отображается по-ру�
   await expect(page.getByRole("button", { name: "Проверить данные" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Сохранить набор данных" })).toBeVisible();
   await page.getByRole("navigation", { name: "Разделы Studio" }).getByRole("button", { name: "Модели" }).click();
-  await expect(page.getByText("Нет модели FIS", { exact: true })).toBeVisible();
+  await expect(page.getByText("Нечёткая система FIS", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Сначала сохранить данные" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Создать модель из данных" })).toHaveCount(0);
   await page.getByRole("navigation", { name: "Разделы Studio" }).getByRole("button", { name: "Обучение" }).click();

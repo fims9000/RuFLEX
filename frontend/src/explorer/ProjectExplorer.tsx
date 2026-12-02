@@ -18,12 +18,14 @@ import {
   GeneralizationResponse,
   SliceAnalysis,
   TrainingRun,
+  LineageGraph,
   TrainingStudy,
   StudyStabilityAnalysis,
   StabilityGatePolicy,
   TreePathEvidence,
 } from "../api";
 import { ui, uiLanguage, uiStatus } from "../design/language";
+import { savedAnalysisHistory } from "./analysisHistory";
 
 type ObjectTarget = "DATA" | "MODELS" | "STUDIES" | "ANALYSES" | "EVIDENCE";
 
@@ -59,6 +61,11 @@ export function ProjectExplorer({
   calibrationTransform,
   decisionThreshold,
   finalTestEvaluation,
+  lineage = null,
+  lineageStatus = "idle",
+  lineageError = null,
+  onRetryLineage,
+  trainingRuns = [],
   sliceAnalysis,
   generalization,
   treeEvidence,
@@ -96,6 +103,11 @@ export function ProjectExplorer({
   calibrationTransform: CalibrationTransform | null;
   decisionThreshold: DecisionThresholdPolicy | null;
   finalTestEvaluation: FinalTestEvaluation | null;
+  lineage?: LineageGraph | null;
+  lineageStatus?: "idle" | "loading" | "loaded" | "error";
+  lineageError?: string | null;
+  onRetryLineage?: () => void;
+  trainingRuns?: TrainingRun[];
   sliceAnalysis: SliceAnalysis | null;
   generalization: GeneralizationResponse | null;
   treeEvidence: TreePathEvidence | null;
@@ -120,16 +132,25 @@ export function ProjectExplorer({
   const hasSavedObjects = Boolean(dataset || fis || trainingRun || trainingStudy || stabilityAnalysis || stabilityGatePolicy || evaluation || analysisEvaluation || analysisComparison || calibrationTransform || decisionThreshold || finalTestEvaluation || sliceAnalysis || generalization || treeEvidence || explanation || explanationCheck || behaviorResult || reproducibility || exhaustive || assurance || expertCorrection || traceCount);
   const hasReadError = stabilityAnalysisHydrationStatus === "error" || evaluationStatus === "error" || treeEvidenceHydrationStatus === "error";
   const boundAnalyses = [
-    { key: "validation", evidence: analysisEvaluation, label: ui("Validation evaluation", "Оценка на валидации"), detail: analysisEvaluation ? ui(`${Object.keys(analysisEvaluation.metrics).length} metrics`, `${Object.keys(analysisEvaluation.metrics).length} метрик`) : "" },
-    { key: "calibration", evidence: calibrationTransform, label: ui("Calibration transform", "Калибровка"), detail: calibrationTransform ? `${calibrationTransform.method} · ${ui("validation", "валидация")}` : "" },
-    { key: "threshold", evidence: decisionThreshold, label: ui("Decision threshold", "Порог решения"), detail: decisionThreshold ? `${decisionThreshold.selected_threshold.toFixed(2)} · ${decisionThreshold.probability_source}` : "" },
-    { key: "final-test", evidence: finalTestEvaluation, label: ui("Final-test evaluation", "Оценка на финальном тесте"), detail: finalTestEvaluation ? ui(`${finalTestEvaluation.test_row_count} rows · frozen policy`, `${finalTestEvaluation.test_row_count} строк · правило зафиксировано`) : "" },
+    { key: "validation", objectId: analysisEvaluation?.evaluation_id, evidence: analysisEvaluation, label: ui("Validation evaluation", "Оценка на валидации"), detail: analysisEvaluation ? ui(`${Object.keys(analysisEvaluation.metrics).length} metrics`, `${Object.keys(analysisEvaluation.metrics).length} метрик`) : "" },
+    { key: "calibration", objectId: calibrationTransform?.calibration_id, evidence: calibrationTransform, label: ui("Calibration transform", "Калибровка"), detail: calibrationTransform ? `${calibrationTransform.method} · ${ui("validation", "валидация")}` : "" },
+    { key: "threshold", objectId: decisionThreshold?.threshold_id, evidence: decisionThreshold, label: ui("Decision threshold", "Порог решения"), detail: decisionThreshold ? `${decisionThreshold.selected_threshold.toFixed(2)} · ${decisionThreshold.probability_source}` : "" },
+    { key: "final-test", objectId: finalTestEvaluation?.final_test_id, evidence: finalTestEvaluation, label: ui("Final-test evaluation", "Оценка на финальном тесте"), detail: finalTestEvaluation ? ui(`${finalTestEvaluation.test_row_count} rows · frozen policy`, `${finalTestEvaluation.test_row_count} строк · правило зафиксировано`) : "" },
   ].filter((entry) => entry.evidence !== null);
-  const belongsToCurrentRun = (entry: typeof boundAnalyses[number]) => !trainingRun || (
+  const belongsToCurrentRun = (entry: typeof boundAnalyses[number]) => Boolean(trainingRun && (
     entry.evidence?.run_id === trainingRun.run_id
-    && (!dataset || trainingRun.dataset_fingerprint === dataset.contract.dataset_fingerprint)
-  );
-  const previousAnalyses = boundAnalyses.filter((entry) => !belongsToCurrentRun(entry));
+    && dataset && trainingRun.dataset_fingerprint === dataset.contract.dataset_fingerprint
+  ));
+  const visibleAnalyses = boundAnalyses.filter(belongsToCurrentRun);
+  const visibleIds = new Set(visibleAnalyses.flatMap(entry => entry.objectId ? [entry.objectId] : []));
+  const previousAnalyses = lineageStatus === "loaded" && lineage ? savedAnalysisHistory(lineage, trainingRun ? [...trainingRuns, trainingRun] : trainingRuns, visibleIds) : [];
+  const historyLabel = (kind: string) => ({ evaluation: ui("Validation evaluation", "Оценка на валидации"), calibration: ui("Calibration transform", "Калибровка"), decision_threshold: ui("Decision threshold", "Порог решения"), final_test_evaluation: ui("Final-test evaluation", "Оценка на финальном тесте") } as Record<string, string>)[kind] ?? kind;
+  const historyDetail = (detail: string | null) => !detail || uiLanguage === "en" ? detail : detail
+    .replace("metrics · test locked", "метрик · тест закрыт")
+    .replace("validation · n=", "валидация · n=")
+    .replace("rows · frozen policy", "строк · правило зафиксировано")
+    .replace("raw probability", "исходная вероятность (raw)")
+    .replace("calibrated probability", "калиброванная вероятность (calibrated)");
   const item = (target: ObjectTarget, label: string, detail?: string) => (
     <button
       className={
@@ -137,7 +158,7 @@ export function ProjectExplorer({
       }
       onClick={() => onSelect(target)}
     >
-      <span>{label}</span>
+      <span title={label}>{label}</span>
       {detail && <small>{detail}</small>}
     </button>
   );
@@ -148,20 +169,20 @@ export function ProjectExplorer({
       )}
       {projectName && emptyProjectVerified && !hasSavedObjects && !hasReadError && <p className="tree-empty">{ui("No saved objects yet", "Сохранённых объектов пока нет")}</p>}
       {dataset && <section>
-        <strong>{ui("DATA", "ДАННЫЕ")}</strong>
+        <strong>{ui("DATA", "Данные")}</strong>
         {item("DATA", dataset.contract.target, ui(`${dataset.profile.row_count} rows`, `${dataset.profile.row_count} строк`))}
       </section>}
       {(dataset || fis || trainingRun || expertCorrection) && <section>
-        <strong>{ui("MODELS", "МОДЕЛИ")}</strong>
+        <strong>{ui("MODELS", "Модели")}</strong>
         {fis ? (
-          item("MODELS", fis.name, fis.system_type)
+          item("MODELS", fis.name, ui(fis.system_type, fis.system_type === "mamdani" ? "Mamdani" : "Sugeno"))
         ) : dataset ? (
           item("MODELS", ui("New FIS from dataset", "Новая нечёткая модель"), ui("create model", "создать модель"))
         ) : null}
         {trainingRun &&
           item(
             "MODELS",
-            ui(`${trainingRun.model_kind === "flat_neuro_fuzzy" ? "ANFIS" : trainingRun.model_kind === "decision_tree" ? "Decision Tree" : trainingRun.model_kind === "random_forest" ? "Random Forest" : trainingRun.model_kind === "gradient_boosting" ? "Gradient Boosting" : trainingRun.model_kind === "logistic_regression" ? "Logistic Regression" : trainingRun.model_kind === "linear_regression" ? "Linear Regression" : trainingRun.model_kind === "mlp" ? "MLP" : trainingRun.model_kind} ${trainingRun.run_id.slice(0, 8)}`, ({ flat_neuro_fuzzy: "Нейро-нечёткая модель", decision_tree: "Дерево решений", random_forest: "Случайный лес", gradient_boosting: "Градиентный бустинг", logistic_regression: "Логистическая регрессия", linear_regression: "Линейная регрессия", mlp: "Нейросеть MLP" } as Record<string, string>)[trainingRun.model_kind] ?? trainingRun.model_kind),
+            ui(`${trainingRun.model_kind === "flat_neuro_fuzzy" ? "ANFIS" : trainingRun.model_kind === "decision_tree" ? "Decision Tree" : trainingRun.model_kind === "random_forest" ? "Random Forest" : trainingRun.model_kind === "gradient_boosting" ? "Gradient Boosting" : trainingRun.model_kind === "logistic_regression" ? "Logistic Regression" : trainingRun.model_kind === "linear_regression" ? "Linear Regression" : trainingRun.model_kind === "mlp" ? "MLP" : trainingRun.model_kind === "deep_fuzzy_feature_learning" ? "Deep Neuro-Fuzzy" : trainingRun.model_kind} ${trainingRun.run_id.slice(0, 8)}`, ({ flat_neuro_fuzzy: "Нейро-нечёткая модель", decision_tree: "Дерево решений", random_forest: "Случайный лес", gradient_boosting: "Градиентный бустинг", logistic_regression: "Логистическая регрессия", linear_regression: "Линейная регрессия", mlp: "Нейросеть MLP", deep_fuzzy_feature_learning: "Глубокая нейро-нечёткая модель" } as Record<string, string>)[trainingRun.model_kind] ?? trainingRun.model_kind),
             ui("trained revision", "обученная версия"),
           )}
         {expertCorrection && item(
@@ -171,7 +192,7 @@ export function ProjectExplorer({
         )}
       </section>}
       {(trainingStudy || trainingRun || stabilityAnalysis || stabilityAnalysisHydrationStatus === "error") && <section>
-        <strong>{ui("STUDIES", "ЭКСПЕРИМЕНТЫ")}</strong>
+        <strong>{ui("STUDIES", "Эксперименты")}</strong>
         {trainingStudy ? (
           <div className="object-tree-study">
             {item(
@@ -204,17 +225,19 @@ export function ProjectExplorer({
         {stabilityAnalysis && item("STUDIES", ui("Study Stability Analysis", "Анализ устойчивости"), ui(`${stabilityAnalysis.case_count} validation cases · HCIR ${stabilityAnalysis.high_confidence_instability_rate === null ? "N/A" : `${(stabilityAnalysis.high_confidence_instability_rate * 100).toFixed(1)}%`}`, `${stabilityAnalysis.case_count} случаев валидации · HCIR ${stabilityAnalysis.high_confidence_instability_rate === null ? "Н/Д" : `${(stabilityAnalysis.high_confidence_instability_rate * 100).toFixed(1)}%`}`))}
         {!stabilityAnalysis && stabilityAnalysisHydrationStatus === "error" && <div className="tree-empty" role="alert"><span>{ui("Saved stability analysis lookup unavailable.", "Анализ устойчивости недоступен.")} {stabilityAnalysisHydrationError}</span><button onClick={onRetryStabilityAnalysis}>{ui("Retry stability check", "Повторить проверку")}</button></div>}
       </section>}
-      {(analysisEvaluation || stabilityGatePolicy || analysisComparison || calibrationTransform || decisionThreshold || finalTestEvaluation || sliceAnalysis || generalization) && <section>
-        <strong>{ui("ANALYSES", "АНАЛИЗ")}</strong>
-        {boundAnalyses.filter(belongsToCurrentRun).map((entry) => <div key={entry.key}>{item("ANALYSES", entry.label, entry.detail)}</div>)}
+      {(analysisEvaluation || stabilityGatePolicy || analysisComparison || calibrationTransform || decisionThreshold || finalTestEvaluation || sliceAnalysis || generalization || previousAnalyses.length > 0 || (projectName && lineageStatus === "error")) && <section>
+        <strong>{ui("ANALYSES", "Анализ")}</strong>
+        {visibleAnalyses.map((entry) => <div key={entry.key}>{item("ANALYSES", entry.label, entry.detail)}</div>)}
         {stabilityGatePolicy && item("ANALYSES", ui("Stability-Aware Review Gate", "Порог проверки устойчивости"), ui(`${stabilityGatePolicy.decisions.filter((item) => item.disposition === "REVIEW").length} REVIEW`, `${stabilityGatePolicy.decisions.filter((item) => item.disposition === "REVIEW").length} на проверку`))}
         {analysisComparison && item("ANALYSES", ui("Model comparison", "Сравнение моделей"), ui(`${analysisComparison.metric_rows.length} subjects`, `${analysisComparison.metric_rows.length} объекта`))}
-        {previousAnalyses.length > 0 && <details className="object-tree-history" data-testid="previous-analysis-history"><summary>{ui("Previous results", "Предыдущие результаты")} · {previousAnalyses.length}</summary>{previousAnalyses.map((entry) => <p key={entry.key}><span>{entry.label}</span><small>{entry.detail} · {ui("run", "запуск")} {entry.evidence?.run_id.slice(0, 8)}</small></p>)}</details>}
+        {lineageStatus === "error" && <div className="tree-empty" role="alert" data-testid="analysis-history-error"><span>{ui("Saved result history unavailable.", "История сохранённых результатов недоступна.")} {lineageError}</span>{onRetryLineage && <button onClick={onRetryLineage}>{ui("Retry history", "Повторить загрузку истории")}</button>}</div>}
+        {lineageStatus === "loading" && boundAnalyses.length > 0 && <small role="status">{ui("Loading saved result history…", "Загрузка истории результатов…")}</small>}
+        {previousAnalyses.length > 0 && <details className="object-tree-history" data-testid="previous-analysis-history"><summary>{ui("Previous results", "Предыдущие результаты")} · {previousAnalyses.length}</summary>{previousAnalyses.map(({node, runId, modelKind, datasetFingerprint}) => <p key={node.id} data-testid="previous-analysis-entry" data-analysis-id={node.object_id ?? undefined} data-run-id={runId ?? undefined} data-model-kind={modelKind ?? undefined} data-dataset-fingerprint={datasetFingerprint ?? undefined}><span>{historyLabel(node.kind)}{node.kind === "decision_threshold" && node.label.startsWith("Decision threshold · ") ? ` · ${node.label.split(" · ")[1]}` : ""} · {node.object_id?.slice(0, 12)}</span><small>{historyDetail(node.detail)} · {ui("run", "запуск")} {runId?.slice(0, 8) ?? ui("unknown", "неизвестен")} · {modelKind ?? ui("model unavailable", "модель недоступна")} · {ui("dataset", "набор данных")} {datasetFingerprint?.slice(0, 12) ?? ui("unknown", "неизвестен")}</small></p>)}</details>}
         {sliceAnalysis && item("ANALYSES", ui("Slice analysis", "Анализ срезов"), ui(`${sliceAnalysis.results.length} slices · ${sliceAnalysis.metric}`, `${sliceAnalysis.results.length} срезов · ${sliceAnalysis.metric}`))}
         {generalization && item("ANALYSES", ui("Generalization contract", "Область применимости"), generalization.contract.frozen_at ? ui("frozen", "зафиксирована") : ui("draft", "черновик"))}
       </section>}
       {(evaluation || treeEvidence || explanation || explanationCheck || behaviorResult || reproducibility || exhaustive || assurance || traceCount > 1 || evaluationStatus === "error" || treeEvidenceHydrationStatus === "error") && <section>
-        <strong>{ui("EVIDENCE", "ДОКАЗАТЕЛЬСТВА")}</strong>
+        <strong>{ui("EVIDENCE", "Доказательства")}</strong>
         {evaluation ? (
           item("EVIDENCE", ui("Exact trace", "Точный расчёт"), evaluation.evaluation.output_name)
         ) : evaluationStatus === "error" ? (

@@ -1,3 +1,4 @@
+import { setPanel, openDetails } from "./helpers/workspacePanels";
 import { expect, test } from "@playwright/test";
 import { openTrainingSettings } from "./helpers/trainingSettings";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -19,7 +20,9 @@ async function createProject(page: import("@playwright/test").Page, path: string
 test("E2E-01 creates a project and exposes it in Explorer and Properties", async ({ page }) => {
   await createProject(page, projectPath("create"));
   await expect(page.locator(".project-identity")).toContainText("Pump-01");
+  await setPanel(page, "explorer");
   await expect(page.locator(".project-object-tree")).toContainText("No saved objects yet");
+  await setPanel(page, "inspector");
   await expect(page.getByText(/^ID: [0-9a-f-]{36}$/)).toBeVisible();
   await expect(page.getByRole("region", { name: "Optional quick start" })).toContainText("Import a CSV or Excel file and choose the target column");
   await page.getByRole("button", { name: "Review or import data", exact: true }).click();
@@ -30,6 +33,7 @@ test("E2E-01 creates a project and exposes it in Explorer and Properties", async
 test("E2E-02 saves metadata, closes, and reopens it", async ({ page }) => {
   const path = projectPath("reopen");
   await createProject(page, path, "Reopen");
+  await setPanel(page, "inspector");
   await page.getByLabel("Description").fill("Preserved description");
   await page.getByRole("button", { name: "Update description", exact: true }).click();
   await expect(page.getByText("Updated Reopen", { exact: true })).toBeVisible();
@@ -37,6 +41,7 @@ test("E2E-02 saves metadata, closes, and reopens it", async ({ page }) => {
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByLabel("Project path").fill(path);
   await page.getByRole("button", { name: "Open project", exact: true }).click();
+  await setPanel(page, "inspector");
   await expect(page.getByText("Description: Preserved description", { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Optional quick start" })).toContainText("Start with your data");
   await expect(page.getByTestId("project-integrity")).toContainText("PASS");
@@ -72,7 +77,8 @@ test("serializes create and recent-project open requests", async ({ page }) => {
   await page.getByLabel("Project name").fill("Lifecycle serialization");
   await page.getByRole("button", { name: "Create project", exact: true }).click();
   await createStartedPromise;
-  await expect(page.getByRole("button", { name: "Creating project…", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Create project", exact: true })).toContainText("Creating project…");
+  await expect(page.getByRole("button", { name: "Create project", exact: true })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Open project", exact: true })).toBeDisabled();
   releaseCreate();
   await expect(page.locator(".project-identity")).toContainText("Lifecycle serialization");
@@ -113,6 +119,7 @@ test("serializes project save and metadata update writes", async ({ page }) => {
   });
 
   await createProject(page, projectPath("save-metadata-serialization"), "Write serialization");
+  await setPanel(page, "inspector");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await saveStartedPromise;
   await expect(page.getByRole("button", { name: "Saving…", exact: true })).toBeDisabled();
@@ -222,6 +229,7 @@ test("E2E-02e shows and retries an unavailable project integrity check", async (
   await expect(error).toContainText("integrity index temporarily unavailable");
   await expect(page.getByTestId("project-integrity")).toHaveCount(0);
   await error.getByRole("button", { name: "Retry integrity check", exact: true }).click();
+  await setPanel(page, "inspector");
   await expect(page.getByTestId("project-integrity")).toBeVisible();
   expect(integrityReads).toBe(2);
 });
@@ -254,6 +262,7 @@ test("E2E-03 read-only opening disables mutating Studio controls", async ({ page
   await page.getByRole("navigation", { name: "Workbench navigation" }).getByTitle("DATA").click();
   await expect(page.getByText(/saved data and evidence can be inspected, but dataset imports and contract changes are disabled/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await setPanel(page, "inspector");
   await expect(page.getByRole("button", { name: "Update description", exact: true })).toBeDisabled();
 });
 
@@ -265,7 +274,9 @@ test("E2E-04 future schema reports a controlled error", async ({ page }) => {
   await page.getByLabel("Project path").fill(path);
   await page.getByRole("button", { name: "Open project", exact: true }).click();
   await expect(page.locator(".error")).toContainText("newer than supported version");
-  await expect(page.locator(".project-identity")).toHaveText("No project open");
+  await expect(page.locator(".project-identity")).toHaveText("");
+  await expect(page.getByRole("navigation", { name: "Workbench navigation" })).toHaveCount(0);
+  await expect(page.getByText("Create or open a RuFLEX project", { exact: true })).toBeVisible();
 });
 
 test("E2E-05 backend unavailability is a controlled UI error", async ({ page }) => {
@@ -278,7 +289,8 @@ test("E2E-05 backend unavailability is a controlled UI error", async ({ page }) 
 test("E2E-06 Studio starts without a Streamlit execution path", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("Backend connected", { exact: true })).toBeVisible();
-  await expect(page.getByText("RuFLEX Studio", { exact: true })).toBeVisible();
+  await expect(page.locator(".brand strong")).toHaveText("RuFLEX");
+  await expect(page.locator(".brand").getByText("V1.4 Beta Candidate", { exact: true })).toBeVisible();
 });
 
 test("E2E-07 persists a content-addressed artifact and restores its Studio inventory", async ({ page }) => {
@@ -306,6 +318,7 @@ test("E2E-08 confirms a dataset contract in Data workspace and preserves it acro
   await page.getByLabel("ID columns").fill("");
   await page.getByRole("button", { name: "Confirm dataset contract", exact: true }).click();
   await expect(page.getByText(/Contract: target/)).toBeVisible();
+  await openDetails(page.locator("details").filter({ has: page.getByText("Dataset identity", { exact: true }) }));
   await expect(page.getByText(/Row identity: dataset-fingerprint\/source-row\/v1/)).toBeVisible();
   const frozenRoles = page.getByLabel("Frozen dataset roles");
   await expect(frozenRoles.locator("summary")).toContainText("3 model features · 0 IDs · 0 other columns excluded");
@@ -316,6 +329,7 @@ test("E2E-08 confirms a dataset contract in Data workspace and preserves it acro
   await page.getByLabel("Project path").fill(path);
   await page.getByRole("button", { name: "Open project", exact: true }).click();
   await page.getByRole("button", { name: "P", exact: true }).click();
+  await setPanel(page, "explorer");
   await expect(page.locator(".project-object-tree")).toContainText("3 rows");
   await expect(page.getByRole("region", { name: "Optional quick start" })).toHaveCount(0);
   const trainingRequests: string[] = [];
@@ -326,7 +340,7 @@ test("E2E-08 confirms a dataset contract in Data workspace and preserves it acro
   });
   const optionalTraining = page.getByRole("region", { name: "Optional next step" });
   await expect(optionalTraining).toContainText("Your dataset is ready for a model fit");
-  await expect(optionalTraining).toContainText("Review the model and split settings before training");
+  await expect(optionalTraining.getByRole("button", { name: "Open Training", exact: true })).toBeEnabled();
   await page.route("**/api/models", (route) => route.fulfill({ status: 503, body: "model catalog unavailable" }));
   await optionalTraining.getByRole("button", { name: "Open Training", exact: true }).click();
   await expect(page.locator(".training-workspace")).toBeVisible();
@@ -347,6 +361,7 @@ test("E2E-08 confirms a dataset contract in Data workspace and preserves it acro
   await expect(page.getByRole("button", { name: "Run real training", exact: true })).toBeDisabled();
   await page.unroute("**/api/models");
   expect(trainingRequests).toEqual([]);
+  await setPanel(page, "explorer");
   await page.locator(".project-object-tree .object-tree-item").filter({ hasText: "target" }).first().click();
   await expect(page.locator(".data-workspace")).toBeVisible();
   await page.getByRole("button", { name: "Close", exact: true }).click();

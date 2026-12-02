@@ -165,6 +165,8 @@ def auto_variable(
     normalization: str | NormalizationMode = NormalizationMode.STANDARD,
 ) -> VariableSpec:
     kind = membership_kind if isinstance(membership_kind, MembershipKind) else MembershipKind(str(membership_kind))
+    if kind is MembershipKind.SIGMOID:
+        raise ValueError("Sigmoid requires transformed TRAIN initialization; auto_variable is not supported yet.")
     low, high = float(value_range[0]), float(value_range[1])
     if np.isclose(low, high):
         high = low + 1.0

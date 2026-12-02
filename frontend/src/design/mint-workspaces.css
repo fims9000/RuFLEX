@@ -1,0 +1,168 @@
+/* Mint Studio / Ribbon: final presentation layer for the existing workbenches.
+   No display:none on scientific forms, no fake plots, no changed action gates. */
+:root { --mint-card-pad: clamp(14px, 1.6vw, 24px); --mint-card-radius: 16px; --mint-gap: 16px; }
+.app-shell .brand-mark.ribbon-mark { background:transparent; border-radius:0; filter:brightness(1.06); }
+[data-ruflex-theme="dark"] .app-shell .brand-mark.ribbon-mark { filter:brightness(1.06) invert(1) hue-rotate(145deg) saturate(.8); }
+.app-shell .ribbon-artwork img { filter:brightness(1.06); }
+[data-ruflex-theme="dark"] .app-shell .ribbon-artwork img { filter:brightness(1.06) invert(1) hue-rotate(145deg) saturate(.8); }
+.app-shell .command-bar,.app-shell .workspace-navigation { box-shadow:none; }
+.app-shell .command-bar { gap:14px; }
+.workspace-navigation .activity-rail button { color:var(--rf-text-secondary); border-radius:9px 9px 0 0; }
+.workspace-navigation .activity-rail button.active { color:var(--rf-accent); background:var(--rf-accent-soft); }
+.workspace-navigation .context-tools .panel-toggle[aria-pressed="true"] { background:var(--rf-accent-soft); color:var(--rf-accent); }
+.workspace { scrollbar-color:var(--rf-border-strong) var(--rf-bg-canvas); }
+.workspace-scroll,.explorer-body,.inspector-body,.bottom-body { scrollbar-color:var(--rf-border-strong) var(--rf-bg-surface); }
+.workspace :is(p, code, pre, dd, small) { max-width:100%; overflow-wrap:anywhere; }
+.workspace pre { white-space:pre-wrap; }
+.workspace :is(h1,h2,h3,h4) { overflow-wrap:anywhere; }
+.workspace :is(h2,h3,h4):first-child { margin-top:0; }
+.workspace-header { padding-bottom:16px; }
+.workspace-header p { max-width:70ch; }
+/* Section links provide the tab-like hierarchy of the mock-up without
+   unmounting a form, hiding validation evidence, or opening closed details. */
+.mint-subnav { display:flex; flex-wrap:wrap; align-items:stretch; gap:6px; min-width:0; margin:0 0 16px; border-bottom:1px solid var(--rf-border); }
+.mint-subnav a { display:flex; align-items:center; max-width:100%; min-height:40px; padding:8px 14px; border:1px solid transparent; border-bottom:2px solid transparent; border-radius:9px 9px 0 0; text-decoration:none; color:var(--rf-text-secondary); font-weight:600; overflow-wrap:anywhere; }
+.mint-subnav a:hover,.mint-subnav a:focus-visible { background:var(--rf-accent-soft); color:var(--rf-accent); border-bottom-color:var(--rf-mint-strong); }
+.workspace [id^="mint-"][tabindex="-1"] { scroll-margin-block:12px; }
+.workspace [id^="mint-"][tabindex="-1"]:focus-visible { outline:2px solid var(--rf-focus); outline-offset:2px; border-radius:8px; }
+.app-shell :is(button,a,input,select,textarea,summary):focus-visible { outline:2px solid var(--rf-focus); outline-offset:2px; }
+.mint-surface,.mint-model-card { background:var(--rf-bg-surface); border:1px solid var(--rf-border); border-radius:var(--mint-card-radius); padding:var(--mint-card-pad); min-width:0; }
+.mint-surface > :first-child,.mint-model-card > :first-child { margin-top:0; }
+.mint-surface > :last-child,.mint-model-card > :last-child { margin-bottom:0; }
+/* 01 Start. Preserve the shared path field, template, create/open and history. */
+.project-start form > .field-label { padding:14px var(--mint-card-pad); border:1px solid var(--rf-border); border-radius:14px; background:var(--rf-bg-surface); }
+.project-start .project-intent { padding:var(--mint-card-pad); }
+.project-start .recent-projects { padding:var(--mint-card-pad); border:1px solid var(--rf-border); border-radius:var(--mint-card-radius); background:var(--rf-bg-surface); }
+.project-start .recent-project-row { border-bottom:1px solid var(--rf-border); padding-block:8px; }
+/* 02 Overview. Live workflow links, real project metadata and object groups. */
+.mint-workflow,.mint-project-main { min-width:0; }
+.mint-workflow h2 { margin:0 0 12px; }
+.mint-workflow-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+.mint-stage { position:relative; display:grid; align-content:start; gap:6px; min-height:115px; min-width:0; padding:14px 16px; border:1px solid var(--rf-border); border-radius:14px; background:var(--rf-bg-surface); color:var(--rf-text); text-align:left; cursor:pointer; font:inherit; }
+.mint-stage:hover { border-color:var(--rf-mint-strong); background:var(--rf-accent-soft); }
+.mint-stage .workbench-mark { width:58px; height:40px; color:var(--rf-accent); }
+.mint-stage strong { font-size:15px; overflow-wrap:anywhere; }
+.mint-stage small { color:var(--rf-text-secondary); }
+.mint-stage-arrow { position:absolute; top:14px; right:14px; color:var(--rf-accent); }
+.mint-project-overview-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(240px,290px); align-items:start; gap:20px; }
+.mint-project-main .project-lineage-panel { padding-top:0; }
+.mint-project-facts { display:grid; gap:14px; align-content:start; }
+.mint-project-facts h2 { margin:0; }
+.mint-project-facts .compact-definition { grid-template-columns:minmax(0,1fr); gap:6px; }
+.mint-project-facts .compact-definition dt { color:var(--rf-text-secondary); font-size:12px; margin-top:4px; }
+.mint-project-facts .compact-definition dd { color:var(--rf-text); font-weight:600; }
+/* 03 Data. Source/preview, schema, TRAIN statistics and declared scope. */
+.mint-metric-strip { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; background:var(--rf-bg-surface); border:1px solid var(--rf-border); border-radius:16px; padding:16px; }
+.mint-metric-strip > div { display:grid; gap:5px; min-width:0; border-left:3px solid var(--rf-mint-strong); padding-left:14px; }
+.mint-metric-strip span { font-size:12px; color:var(--rf-text-secondary); }
+.mint-metric-strip strong { font-size:clamp(22px,2.2vw,34px); line-height:1.2; font-variant-numeric:tabular-nums; letter-spacing:-.03em; overflow-wrap:anywhere; }
+.mint-metric-strip .mint-metric-text { font-size:clamp(17px,1.9vw,26px); }
+.workspace .saved-dataset-preview { border:0; padding:0; margin:4px 0 12px; }
+.mint-preview-plot .chart-surface { height:270px; }
+.mint-preview-plot p { margin:8px 0 0; }
+.data-editor.mint-surface { gap:16px; }
+.data-editor .mint-schema-fields { background:var(--rf-bg-surface-2); border:1px solid var(--rf-border); border-radius:12px; padding:16px; }
+.mint-schema-fields h3 { grid-column:1/-1; margin:0; }
+.mint-scope { display:grid; gap:12px; }
+.mint-scope h2 { margin:0; }
+.mint-scope > .contract-grid { margin:0; }
+/* 04 Models. Runtime capability cards and canonical FIS workbench. */
+.mint-catalog { margin:0 0 24px; min-width:0; }
+.mint-catalog-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr)); gap:12px; }
+.mint-model-card { padding:16px; display:grid; gap:8px; align-content:start; }
+.mint-model-card h3 { margin:0; }
+.mint-model-card p { margin:0; color:var(--rf-text-secondary); font-size:13px; }
+.mint-model-card-top { display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between; }
+.mint-model-card-top .workbench-mark { width:54px; height:36px; color:var(--rf-accent); }
+.mint-fis-editor { padding:var(--mint-card-pad); background:var(--rf-bg-surface); border:1px solid var(--rf-border); border-radius:16px; min-width:0; }
+.mint-fis-editor .feature-workspace { padding-top:0; }
+.mint-fis-editor .variable-list,.mint-fis-editor .fis-run-panel { background:var(--rf-bg-surface-2); border:1px solid var(--rf-border); border-radius:14px; }
+.mint-fis-editor .fis-main .fis-variable-card,.mint-fis-editor :is(.rule-engineering,.model-history-panel,.canonical-source-panel,.response-surface-panel,.expert-correction-panel) { background:var(--rf-bg-surface); border:1px solid var(--rf-border); border-radius:14px; padding:var(--mint-card-pad); min-width:0; }
+.mint-fis-editor .rule-row.editable { border:1px solid var(--rf-border); border-radius:10px; margin-block:6px; }
+.mint-fis-editor .variable-list button.selected { background:var(--rf-accent-soft); }
+/* 05 Training. Keep the protocol beside actual trajectory/results. */
+.training-workspace .training-config-panel,.training-workspace .training-result-panel { padding:var(--mint-card-pad); border-radius:16px; min-width:0; }
+.training-workspace .training-metric-summary > div { border:0; border-left:3px solid var(--rf-mint-strong); background:var(--rf-bg-surface-2); min-width:0; }
+.training-workspace .training-metric-summary strong { white-space:normal; overflow-wrap:anywhere; }
+.training-workspace > .training-details { background:var(--rf-bg-surface); border:1px solid var(--rf-border); border-radius:14px; padding:var(--mint-card-pad); }
+/* 06 Analysis. The TEST boundary remains visible and independent of VALIDATION. */
+.evaluation-workspace .metric-grid { gap:12px; }
+.evaluation-workspace .metric-card { background:var(--rf-bg-surface); border:1px solid var(--rf-border); border-radius:12px; padding:14px 16px; }
+.evaluation-workspace .metric-card strong { font-size:clamp(22px,2vw,32px); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.evaluation-workspace :is(.comparison-card,.confusion-card),.mint-external { background:var(--rf-bg-surface); border:1px solid var(--rf-border); border-radius:16px; padding:var(--mint-card-pad); min-width:0; }
+.evaluation-workspace .final-test-gate,.research-studio .research-test { border-left:4px solid var(--rf-warning); }
+.mint-external { margin-top:20px; }
+/* 07 Evidence. Exact, post-hoc and engineering evidence retain distinct cards. */
+.workspace .evidence-workbench .evidence-section { background:var(--rf-bg-surface); border:1px solid var(--rf-border); border-radius:16px; padding:var(--mint-card-pad); min-width:0; }
+.evidence-workbench .trace-card { background:var(--rf-bg-surface-2); border:1px solid var(--rf-border); border-radius:12px; padding:14px; min-width:0; }
+.evidence-workbench > .evidence-advanced-details { background:var(--rf-bg-surface); border:1px solid var(--rf-border); border-radius:16px; padding:var(--mint-card-pad); }
+.evidence-workbench .evidence-advanced-details .evidence-section { margin-top:12px; }
+.evidence-workbench .evidence-limitations { border-left:3px solid var(--rf-warning); }
+/* 08 Research. Plan cards and results, not a second training flow. */
+.research-studio { gap:16px; }
+.research-studio > header { border:0; padding:0; }
+.research-studio .mint-research-select,.research-studio .research-plan-summary { background:var(--rf-bg-surface); border:1px solid var(--rf-border); border-radius:14px; padding:16px; }
+.research-studio .research-variant { border-radius:16px; padding:16px; }
+.research-studio [data-testid="research-detail"] { background:var(--rf-bg-surface); border:1px solid var(--rf-border); border-radius:16px; padding:var(--mint-card-pad); }
+/* 09 History. The real lineage, search, object names and technical details. */
+.mint-history .mint-object-toolbar { margin-bottom:16px; }
+.mint-history .mint-history-search { padding:14px 16px; background:var(--rf-bg-surface); border:1px solid var(--rf-border); border-radius:14px; }
+.mint-object-group .mint-object-row { padding:10px 0; }
+.mint-object-row button { gap:12px; }
+/* Shared forms, table scrolling, plot frames, tool windows and messages. */
+.workspace :is(.data-table-wrap,.research-scroll) { border-radius:10px; max-width:100%; }
+.workspace :is(.data-table th,.research-scroll th) { background:var(--rf-bg-surface-3); color:var(--rf-text-secondary); font-size:12px; font-weight:650; }
+.workspace :is(.data-table td,.research-scroll td) { border-bottom-color:var(--rf-border); }
+.workspace .data-table tbody tr:last-child td,.workspace .research-scroll tbody tr:last-child td { border-bottom:0; }
+.workspace .chart-surface { border:1px solid var(--rf-border); border-radius:12px; overflow:hidden; min-width:0; }
+.workspace .chart-title { color:var(--rf-text); font-weight:600; white-space:normal; overflow:hidden; }
+.workspace .chart-state { padding:12px; color:var(--rf-text-secondary); }
+.workspace :is(.info-message,.error,.research-error,.empty-state) { border-radius:12px; padding:12px 16px; }
+.workspace .error,.workspace .research-error { border-left:3px solid var(--rf-danger); background:var(--rf-danger-bg); color:var(--rf-danger); }
+.workspace .info-message { background:var(--rf-info-bg); color:var(--rf-text); border-left:3px solid var(--rf-info); }
+.workspace .empty-state { background:var(--rf-bg-surface-2); border:1px dashed var(--rf-border-strong); }
+.workspace :is(details,summary) { min-width:0; }
+.workspace summary { cursor:pointer; color:var(--rf-text); }
+.workspace summary:hover { color:var(--rf-accent); }
+.workspace details[open] > summary { margin-bottom:10px; }
+.workspace .g-button { white-space:normal; }
+.workspace .g-button__text { white-space:normal; overflow-wrap:anywhere; }
+.workspace .g-text-input { --g-border-radius-m:9px; }
+.workspace :is(select,textarea,input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"])) { border-radius:9px; }
+.workspace :is(.form-actions,.toolbar-actions) { flex-wrap:wrap; gap:8px; }
+.app-shell .tool-window { background:var(--rf-bg-surface); }
+.app-shell .tool-window .panel-header { background:var(--rf-bg-surface-2); }
+@container workbench (max-width: 900px) {
+  .mint-project-overview-grid { grid-template-columns:minmax(0,1fr); }
+  .mint-project-facts .compact-definition { grid-template-columns:minmax(0,1fr) minmax(0,2fr); align-items:baseline; }
+  .training-workspace .training-grid { grid-template-columns:minmax(0,1fr); }
+  .mint-fis-editor .designer-grid { grid-template-columns:minmax(0,1fr); }
+  .mint-fis-editor .designer-grid > .fis-run-panel { grid-column:1/-1; }
+}
+@container workbench (max-width: 640px) {
+  .mint-workflow-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .mint-stage { min-height:100px; padding:12px; }
+  .mint-subnav { gap:2px; margin-bottom:8px; }
+  .mint-subnav a { min-height:36px; font-size:12px; padding:7px 9px; }
+  .mint-metric-strip { gap:8px; padding:12px 8px; }
+  .mint-metric-strip > div { padding-left:8px; }
+  .mint-metric-strip strong { font-size:22px; }
+  .mint-metric-strip .mint-metric-text { font-size:17px; }
+  .mint-preview-plot .chart-surface { height:250px; }
+  .mint-catalog-grid { grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr)); }
+  .workspace .mint-fis-editor,.workspace .mint-fis-editor .fis-main .fis-variable-card { padding:12px; }
+  .workspace .evaluation-grid { grid-template-columns:minmax(0,1fr); }
+  .workspace .training-config-panel,.workspace .training-result-panel { padding:12px; }
+}
+@container workbench (max-width: 360px) {
+  .mint-workflow-grid,.mint-metric-strip,.mint-catalog-grid { grid-template-columns:minmax(0,1fr); }
+}
+@media (max-width:720px) {
+  .app-shell .command-bar { gap:6px 10px; }
+  .project-workbench .activity-rail.compact-menu-open button { border-radius:9px; }
+  .mint-landing-hero,.mint-project-hero { grid-template-columns:minmax(0,1fr); }
+  .mint-hero .ribbon-artwork img { max-height:92px; }
+  .mint-hero .ribbon-artwork { gap:4px; }
+  .project-start .project-intent { padding:12px; }
+}
+@media (prefers-reduced-motion: reduce) { .app-shell { scroll-behavior:auto; } }

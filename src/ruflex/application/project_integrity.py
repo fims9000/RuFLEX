@@ -12,7 +12,7 @@ import numpy as np
 from pydantic import ValidationError
 from sklearn.metrics import average_precision_score, f1_score, roc_auc_score
 
-from ruflex.application.artifacts import ArtifactRecord, ArtifactRef, ArtifactStore
+from ruflex.application.artifacts import ArtifactIntegrityError, ArtifactRecord, ArtifactRef, ArtifactStore
 from ruflex.application.datasets import DatasetConfirmationError, DatasetContract, DatasetProfile, LeakageAuditReport, SplitContract, TransformPipelineContract, load_data_audit, load_dataset_contract, load_dataset_profile, load_leakage_audit, load_split_contract, load_transform_pipeline_contract, row_identity
 from ruflex.application.fis import list_fis_revisions, load_fis
 from ruflex.application.jobs import Job
@@ -21,8 +21,10 @@ from ruflex.application.stability import _identity as _stability_identity
 from ruflex.application.training import _baseline_metrics, _calibration_bins_from_probabilities, _classification_metrics_at_threshold, _ece_from_bins, _manual_fis_comparison_row_matches, _operating_curves, _select_study_run, _stable_identity, _validation_sample_identity, list_training_runs
 from ruflex.application.behavior import _requirement_identity, behavior_result_trace_bindings_match, evaluate_behavior_spec
 from ruflex.application.generalization import SliceAnalysis, load_generalization_contract
+from ruflex.data.datasets import NormalizationArtifact
 from ruflex.domain.behavior import BehaviorRevisionComparison, BehaviorSpec, BehaviorSpecResult
-from ruflex.domain.evidence import ExplanationCheck, ExplanationContract, ExplanationReproducibilityAnalysis
+from ruflex.domain.evidence import (ExplanationCheck, ExplanationContract, ExplanationReproducibilityAnalysis,
+    FROZEN_BACKGROUND_METHODS, FROZEN_BACKGROUND_VERSION, explanation_reference_identity)
 from ruflex.domain.expert_correction import ExpertCorrectionRevision
 from ruflex.domain.exhaustive import ExhaustiveLabResult
 from ruflex.domain.assurance import AssuranceCase
@@ -32,6 +34,7 @@ from ruflex.domain.training import AnalysisComparison, AnalysisEvaluation, Calib
 from ruflex.domain.selective import SelectivePredictionPolicy
 from ruflex.domain.stability import StabilityGatePolicy, StudyStabilityAnalysis
 from ruflex.runtime.registry import builtin_runtime_registry
+from ruflex.runtime.errors import RuntimeErrorBase
 from ruflex.runtime.compatibility import resolve_run_adapter
 from ruflex.runtime.compatibility import LEGACY_MODEL_KIND_TO_ADAPTER
 
@@ -623,10 +626,7 @@ def _explanation_check_frozen_components_match(
         "explanation-sample",
         {"run_id": str(run.run_id), "sample": explanation.sample, "target": explanation.target},
     )
-    reference_identity = _stable_identity(
-        "explanation-reference",
-        {"run_id": str(run.run_id), "method": explanation.method, "reference_definition": explanation.reference_definition},
-    )
+    reference_identity = explanation_reference_identity(explanation)
     expected_statuses = {
         "model_identity": "PASS" if run.model_artifact_sha256 == explanation.model_artifact_sha256 else "FAIL",
         "preprocessing_identity": "WARN" if explanation.preprocessing_identity is None else ("PASS" if explanation.preprocessing_identity == preprocessing_identity else "FAIL"),
@@ -944,25 +944,34 @@ def _inspect_auxiliary_evidence_integrity(
                         raise ValueError("TreePathEvidence input/path feature identities do not match its TrainingRun.")
                     tree = payload["tree"]
                     columns = payload["feature_columns"]
-                    normal = payload["normalization"]
-                    centers = normal.get("center") or [0.0] * len(columns)
-                    scales = normal.get("scale") or [1.0] * len(columns)
+                    normalization = NormalizationArtifact.from_dict(payload["normalization"])
+                    if normalization.feature_columns != tuple(columns):
+                        raise ValueError("TreePathEvidence normalization feature order does not match its TrainingRun.")
+                    sample = np.asarray([[float(item.input_sample[column]) for column in columns]], dtype=float)
+                    if not np.all(np.isfinite(sample)):
+                        raise ValueError("TreePathEvidence requires finite numeric input values.")
+                    transformed = normalization.transform_array(sample)[0]
+                    effective = np.asarray(transformed, dtype=np.float32)
                     node = 0
                     expected_steps = []
                     while tree["children_left"][node] != -1:
                         feature_index = tree["feature_index"][node]
                         feature_name = columns[feature_index]
                         threshold = float(tree["threshold"][node])
-                        value = (float(item.input_sample[feature_name]) - float(centers[feature_index])) / max(float(scales[feature_index]), 1e-12)
+                        value = float(effective[feature_index])
                         decision = "left" if value <= threshold else "right"
-                        expected_steps.append((node, feature_name, threshold, value, decision))
+                        expected_steps.append((node, feature_name, threshold, value, decision, float(transformed[feature_index])))
                         node = tree["children_left"][node] if decision == "left" else tree["children_right"][node]
                     actual_steps = [(step.node_id, step.feature_name, step.threshold, step.value, step.decision) for step in item.steps]
                     if len(actual_steps) != len(expected_steps) or any(
                         actual[:2] != expected[:2]
                         or actual[4] != expected[4]
                         or not math.isclose(actual[2], expected[2], rel_tol=1e-12, abs_tol=1e-12)
-                        or not math.isclose(actual[3], expected[3], rel_tol=1e-12, abs_tol=1e-12)
+                        # Older evidence displayed the unquantized normalized value.
+                        # Preserve it only when the exact corrected branch and leaf
+                        # also match; do not accept a legacy wrong branch.
+                        or not (math.isclose(actual[3], expected[3], rel_tol=1e-12, abs_tol=1e-12)
+                                or math.isclose(actual[3], expected[5], rel_tol=1e-12, abs_tol=1e-12))
                         for actual, expected in zip(actual_steps, expected_steps, strict=True)
                     ) or item.leaf_id != node:
                         raise ValueError("TreePathEvidence steps or leaf do not replay from its frozen Decision Tree artifact.")
@@ -2064,6 +2073,16 @@ def inspect_project_integrity(root: Path) -> ProjectIntegrityReport:
                     issues.append(ProjectIntegrityIssue(code="EXPLANATION_ATTRIBUTION_SCHEMA_MISMATCH", status="FAIL", path=relative_path, detail="Explanation attribution feature identity/order does not match its TrainingRun."))
                 if explanation.target != run.target:
                     issues.append(ProjectIntegrityIssue(code="EXPLANATION_TARGET_MISMATCH", status="FAIL", path=relative_path, detail="Explanation target does not match its TrainingRun."))
+                if explanation.method in FROZEN_BACKGROUND_METHODS and explanation.explainer_version == FROZEN_BACKGROUND_VERSION:
+                    from ruflex.application.model_runtime import frozen_training_background
+                    try:
+                        maximum = max(8, min(int(explanation.generation_parameters.get("background_count", 24)), 64))
+                        _, background = frozen_training_background(base, run, maximum=maximum)
+                        if (explanation.generation_parameters.get("background_provenance") != json.dumps(background, sort_keys=True, separators=(",", ":"))
+                            or explanation.reference_identity != explanation_reference_identity(explanation)):
+                            raise ValueError("Stored background provenance does not match the exact frozen TRAIN selection.")
+                    except (RuntimeErrorBase, ValueError, OSError, TypeError) as error:
+                        issues.append(ProjectIntegrityIssue(code="EXPLANATION_BACKGROUND_PROVENANCE_MISMATCH", status="FAIL", path=relative_path, detail=str(error)))
                 if explanation.schema_version >= 3 and not all((explanation.explainer_key, explanation.explainer_version, explanation.explainer_provider)):
                     issues.append(ProjectIntegrityIssue(code="EXPLAINER_RUNTIME_BINDING_MISSING", status="FAIL", path=relative_path, detail="A schema-v3 ExplanationContract is missing explainer runtime provenance."))
                 elif explanation.schema_version >= 3:
@@ -2232,7 +2251,8 @@ def inspect_project_integrity(root: Path) -> ProjectIntegrityReport:
             checked += 1
             relative_path = str(path.relative_to(base))
             try:
-                job = Job.model_validate_json(path.read_text(encoding="utf-8"))
+                from ruflex.application.jobs import load_job
+                job = load_job(base, UUID(path.stem))
                 if path.stem != str(job.job_id):
                     raise ValueError("Persisted Job filename does not match its identity.")
             except (ValidationError, ValueError, OSError, json.JSONDecodeError) as error:
@@ -2255,13 +2275,37 @@ def inspect_project_integrity(root: Path) -> ProjectIntegrityReport:
                 except (KeyError, TypeError, ValueError, OSError, RuntimeError) as error:
                     issues.append(ProjectIntegrityIssue(code="EXPERT_JOB_PROVENANCE_MISMATCH", status="FAIL",
                         path=relative_path, detail=str(error)))
+            if job.kind == "research_experiment":
+                try:
+                    from ruflex.application import research
+                    plan = research._plan(job)
+                    split = persisted_splits.get(plan.split_id)
+                    if split is None or split.split_identity != job.request["split_identity"] or split.dataset_fingerprint != job.request["dataset"]["dataset_fingerprint"]:
+                        raise ValueError("Research plan does not resolve to its frozen SplitContract.")
+                    for key, *_ in research._cells(job):
+                        if f"{key}:run" in job.output:
+                            run, evaluation, final = research._resolve_cell(base, job, key)
+                            if job.output.get(f"{key}:state") == "SUCCEEDED" and evaluation is None:
+                                raise ValueError("Completed research cell has no ValidationEvaluation.")
+                            research.saved_explanations(base, job.job_id, key)
+                            research.saved_deep_inspection(base, job, key, run, evaluation)
+                        elif job.output.get(f"{key}:state") == "SUCCEEDED":
+                            raise ValueError("Completed research cell has no TrainingRun.")
+                    from ruflex.runtime.backends import resolve_execution_backend
+                    _, backend = resolve_execution_backend(job.execution_backend_key)
+                    research.test_access_state(base, job, active=backend.is_active(project_root=base, job_id=job.job_id))
+                    if job.output.get("latest_export_sha256") and not store.verify(ArtifactRef(sha256=job.output["latest_export_sha256"])).valid:
+                        raise ValueError("Research export artifact is invalid.")
+                except (KeyError, TypeError, ValueError, OSError, ValidationError, ArtifactIntegrityError, RuntimeErrorBase) as error:
+                    issues.append(ProjectIntegrityIssue(code="RESEARCH_EXPERIMENT_PROVENANCE_MISMATCH", status="FAIL", path=relative_path, detail=str(error)))
+                continue
             if job.status.value != "succeeded" or job.kind not in {"explanation_generation", "explanation_check", "assurance_case", "verification_bundle_export"}:
                 continue
             try:
                 if job.kind == "explanation_generation":
                     explanation_id = UUID(job.output["explanation_id"])
                     explanation = explanations.get(explanation_id)
-                    if explanation is None or explanation.run_id != UUID(job.request["run_id"]) or explanation.explainer_key != job.request["method"]:
+                    if explanation is None or explanation.run_id != UUID(job.request["run_id"]) or explanation.explainer_key != job.request["method"] or explanation.sample != job.request["sample"]:
                         raise ValueError("Completed explanation job output does not match its persisted request and ExplanationContract.")
                 elif job.kind == "explanation_check":
                     check_id = UUID(job.output["check_id"])

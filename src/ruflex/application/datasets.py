@@ -242,16 +242,23 @@ def list_split_contracts(project_root:Path)->list[SplitContract]:
 def _transform_root(project_root:Path)->Path:
  root=Path(project_root).resolve()/"data"/"transforms"; root.mkdir(parents=True,exist_ok=True); return root
 
+def _fitted_transform_steps(columns:list[str], imputation:dict, categorical:list[str], categories:dict, normalization:dict, preprocessing_artifact_sha256:str)->list[TransformStepContract]:
+ """Describe the existing fitted transform without fitting or persisting it."""
+ numeric=[column for column in columns if column not in categorical]
+ steps=[]
+ if numeric:
+  steps.append(TransformStepContract(step_type='MedianImputer',parameters={'values':{column:imputation[column] for column in numeric},'missing_value_policy':'median'},input_columns=numeric,output_columns=numeric,artifact_identity=preprocessing_artifact_sha256))
+ if categorical:
+  steps.append(TransformStepContract(step_type='OrdinalEncoder',parameters={'categories':categories,'missing_values':{column:imputation[column] for column in categorical},'unknown_value':-1.0,'missing_value_policy':'train_mode'},input_columns=list(categorical),output_columns=list(categorical),artifact_identity=preprocessing_artifact_sha256))
+ if normalization['mode']=='standard': steps.append(TransformStepContract(step_type='StandardScaler',parameters={'center':normalization['center'],'scale':normalization['scale']},input_columns=columns,output_columns=columns,artifact_identity=preprocessing_artifact_sha256))
+ elif normalization['mode']=='minmax': steps.append(TransformStepContract(step_type='MinMaxScaler',parameters={'minimum':normalization['minimum'],'maximum':normalization['maximum']},input_columns=columns,output_columns=columns,artifact_identity=preprocessing_artifact_sha256))
+ return steps
+
+
 def create_transform_pipeline_contract(project_root:Path, *, contract:DatasetContract, split, preprocessing_artifact_sha256:str, split_contract_id:str|None=None)->TransformPipelineContract:
  """Persist the exact train-only numerical and categorical preprocessing."""
  normalization=split.normalization.to_dict(); columns=list(split.feature_columns)
- steps=[]
- if split.numeric_feature_columns:
-  steps.append(TransformStepContract(step_type='MedianImputer',parameters={'values':{column:split.imputation_values[column] for column in split.numeric_feature_columns},'missing_value_policy':'median'},input_columns=list(split.numeric_feature_columns),output_columns=list(split.numeric_feature_columns),artifact_identity=preprocessing_artifact_sha256))
- if split.categorical_feature_columns:
-  steps.append(TransformStepContract(step_type='OrdinalEncoder',parameters={'categories':split.categorical_encoders,'missing_values':{column:split.imputation_values[column] for column in split.categorical_feature_columns},'unknown_value':-1.0,'missing_value_policy':'train_mode'},input_columns=list(split.categorical_feature_columns),output_columns=list(split.categorical_feature_columns),artifact_identity=preprocessing_artifact_sha256))
- if normalization['mode']=='standard': steps.append(TransformStepContract(step_type='StandardScaler',parameters={'center':normalization['center'],'scale':normalization['scale']},input_columns=columns,output_columns=columns,artifact_identity=preprocessing_artifact_sha256))
- elif normalization['mode']=='minmax': steps.append(TransformStepContract(step_type='MinMaxScaler',parameters={'minimum':normalization['minimum'],'maximum':normalization['maximum']},input_columns=columns,output_columns=columns,artifact_identity=preprocessing_artifact_sha256))
+ steps=_fitted_transform_steps(columns,split.imputation_values,list(split.categorical_feature_columns),split.categorical_encoders,normalization,preprocessing_artifact_sha256)
  payload={'dataset_fingerprint':contract.dataset_fingerprint,'split_contract_id':split_contract_id,'feature_order':columns,'steps':[item.model_dump(mode='json') for item in steps],'preprocessing_artifact_sha256':preprocessing_artifact_sha256}
  identity='transform-pipeline:'+hashlib.sha256(json.dumps(payload,sort_keys=True,separators=(',',':')).encode()).hexdigest()
  result=TransformPipelineContract(**payload,pipeline_identity=identity)
@@ -268,12 +275,18 @@ def _transform_pipeline_identity(result:TransformPipelineContract)->str:
  }
  return 'transform-pipeline:'+hashlib.sha256(json.dumps(payload,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 
-def load_transform_pipeline_contract(project_root:Path,pipeline_id:UUID|str)->TransformPipelineContract:
+def load_frozen_transform_pipeline_contract(project_root:Path,pipeline_id:UUID|str,*,dataset_fingerprint:str)->TransformPipelineContract:
+ """Verify a persisted transform against an explicit frozen dataset identity.
+ Historical read-only Research views need not replace the active dataset.
+ """
  result=TransformPipelineContract.model_validate_json((_transform_root(project_root)/f'{pipeline_id}.json').read_text(encoding='utf-8'))
- contract=load_dataset_contract(project_root)
- if result.dataset_fingerprint!=contract.dataset_fingerprint: raise DatasetConfirmationError('Transform pipeline does not belong to the active DatasetContract revision.')
+ if str(result.pipeline_id)!=str(pipeline_id) or result.dataset_fingerprint!=dataset_fingerprint: raise DatasetConfirmationError('Transform pipeline does not match its frozen identity and dataset revision.')
  if result.fit_role!='TRAIN' or any(step.fit_role!='TRAIN' for step in result.steps): raise DatasetConfirmationError('Transform pipeline has a non-TRAIN fitting scope.')
  if result.pipeline_identity!=_transform_pipeline_identity(result): raise DatasetConfirmationError('Transform pipeline identity does not match its persisted provenance.')
+ return result
+
+def load_transform_pipeline_contract(project_root:Path,pipeline_id:UUID|str)->TransformPipelineContract:
+ result=load_frozen_transform_pipeline_contract(project_root,pipeline_id,dataset_fingerprint=load_dataset_contract(project_root).dataset_fingerprint)
  if result.split_contract_id is not None: load_split_contract(project_root,result.split_contract_id)
  return result
 
@@ -295,7 +308,7 @@ def rigor_profile_contract(profile:Literal['EXPLORATORY','CONFIRMATORY','HIGH_AS
  }
  required,stops=requirements[profile]; return RigorProfileContract(profile=profile,required_evidence=required,stop_rules=stops)
 
-def run_leakage_audit(project_root:Path, *, split_contract_id:str|None, transform_pipeline_id:str, rigor_profile:Literal['EXPLORATORY','CONFIRMATORY','HIGH_ASSURANCE_LIKE']='CONFIRMATORY')->LeakageAuditReport:
+def run_leakage_audit(project_root:Path, *, split_contract_id:str|None, transform_pipeline_id:str, rigor_profile:Literal['EXPLORATORY','CONFIRMATORY','HIGH_ASSURANCE_LIKE']='CONFIRMATORY', locked_test:bool=False)->LeakageAuditReport:
  """Fail closed on structural data-leakage signals before a fitted model is persisted."""
  contract=load_dataset_contract(project_root); findings:list[AuditFinding]=[]
  if contract.target in contract.feature_columns: findings.append(AuditFinding(code='TARGET_IN_FEATURES',severity='fail',scope='dataset',evidence={'target':contract.target},remediation='Remove the target from model feature columns.'))
@@ -304,22 +317,26 @@ def run_leakage_audit(project_root:Path, *, split_contract_id:str|None, transfor
  if pipeline.fit_role!='TRAIN' or any(step.fit_role!='TRAIN' for step in pipeline.steps): findings.append(AuditFinding(code='NON_TRAIN_TRANSFORM_FIT',severity='fail',scope='transform',evidence={},remediation='Fit all preprocessing steps on TRAIN only.'))
  if pipeline.split_contract_id!=split_contract_id: findings.append(AuditFinding(code='SPLIT_PIPELINE_BINDING_MISMATCH',severity='fail',scope='provenance',evidence={},remediation='Bind the transform pipeline to the same immutable split contract.'))
  frame=load_dataset_frame(project_root)
- numeric_target=pd.to_numeric(frame[contract.target],errors='coerce')
+ split=load_split_contract(project_root,split_contract_id) if split_contract_id is not None else None
+ if locked_test and split is None: raise DatasetConfirmationError('Locked TEST audit requires a frozen SplitContract.')
+ # Inspect data values only on TRAIN/VALIDATION; group/time metadata remains
+ # available for structural disjointness checks across declared roles.
+ fit_frame=frame.loc[split.role_source_rows['train']+split.role_source_rows['validation']] if locked_test else frame
+ numeric_target=pd.to_numeric(fit_frame[contract.target],errors='coerce')
  for feature in contract.feature_columns:
-  numeric_feature=pd.to_numeric(frame[feature],errors='coerce')
+  numeric_feature=pd.to_numeric(fit_frame[feature],errors='coerce')
   valid=numeric_feature.notna() & numeric_target.notna()
   if valid.any() and (numeric_feature[valid].equals(numeric_target[valid]) or numeric_feature[valid].equals(1.0-numeric_target[valid])):
    findings.append(AuditFinding(code='TARGET_DERIVED_FEATURE',severity='warning',scope='feature',evidence={'feature':feature,'relationship':'exact_target_or_binary_complement'},remediation='Remove, justify, or explicitly document this target-derived feature before confirmatory use.'))
  feature_columns=list(contract.feature_columns)
- labelled_frame=frame.loc[frame[contract.target].notna(),feature_columns+[contract.target]]
+ labelled_frame=fit_frame.loc[fit_frame[contract.target].notna(),feature_columns+[contract.target]]
  if feature_columns:
   target_cardinality=labelled_frame.groupby(feature_columns,dropna=False,sort=False)[contract.target].nunique(dropna=True)
   conflicting_vectors=target_cardinality[target_cardinality>1]
   if not conflicting_vectors.empty:
    conflicting_rows=int(labelled_frame.set_index(feature_columns).index.isin(conflicting_vectors.index).sum())
    findings.append(AuditFinding(code='NEAR_DUPLICATE_ROWS',severity='warning',scope='dataset',evidence={'count':conflicting_rows,'conflicting_feature_vectors':int(len(conflicting_vectors)),'method':'exact_feature_vector_duplicate_with_multiple_targets'},remediation='Inspect duplicate or conflicting entity records before interpreting validation results.'))
- if split_contract_id is not None:
-  split=load_split_contract(project_root,split_contract_id)
+ if split is not None:
   if split.family=='GROUP' and not split.group_column: findings.append(AuditFinding(code='GROUP_IDENTITY_MISSING',severity='fail',scope='split',evidence={},remediation='Declare the group identity used by the GROUP split.'))
   identity_column={'GROUP':split.group_column,'SITE_HOLDOUT':split.site_column,'DEVICE_HOLDOUT':split.device_column,'SPATIAL':split.spatial_column,'REGIME':split.regime_column}.get(split.family)
   if identity_column:
@@ -329,9 +346,9 @@ def run_leakage_audit(project_root:Path, *, split_contract_id:str|None, transfor
   if split.family=='TEMPORAL':
    values={role:frame.loc[rows,split.time_column] for role,rows in split.role_source_rows.items()}
    if not (values['train'].max() < values['validation'].min() and values['validation'].max() < values['test'].min()): findings.append(AuditFinding(code='TEMPORAL_LEAKAGE',severity='fail',scope='split',evidence={'time_column':split.time_column},remediation='Use strict forward holdout roles with no boundary-time overlap.'))
- findings.extend(run_data_audit(contract,frame).findings)
+ findings.extend(run_data_audit(contract,fit_frame).findings)
  status='FAIL' if any(item.severity=='fail' for item in findings) else ('WARN' if findings else 'PASS')
- result=LeakageAuditReport(dataset_fingerprint=contract.dataset_fingerprint,rigor_profile=rigor_profile,split_contract_id=split_contract_id,transform_pipeline_id=transform_pipeline_id,status=status,findings=findings)
+ result=LeakageAuditReport(dataset_fingerprint=contract.dataset_fingerprint,rigor_profile=rigor_profile,split_contract_id=split_contract_id,transform_pipeline_id=transform_pipeline_id,status=status,findings=findings,**({'scientific_note':'Value-based checks use TRAIN/VALIDATION only. Split identity/time metadata checks include declared TEST membership, not TEST model values. This does not prove absence of all leakage.'} if locked_test else {}))
  _persist_json(_leakage_root(project_root),f'{result.audit_id}.json',result); return result
 
 def load_leakage_audit(project_root:Path,audit_id:UUID|str)->LeakageAuditReport:

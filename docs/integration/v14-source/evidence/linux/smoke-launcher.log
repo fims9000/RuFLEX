@@ -1,0 +1,12 @@
+PASS real API health and custom-port CORS
+PASS real project create / close / reopen with Unicode and spaces
+PASS second launch refuses occupied ports; first stays live
+PASS launcher readiness with explicit frontend test double (not React)
+PASS Ctrl-C stops launcher-owned API and frontend test double
+RuFLEX Studio logs: /tmp/ruflex-linux-zqcl55hq
+
+RuFLEX Studio is ready at http://127.0.0.1:32919/
+Press Ctrl-C to stop RuFLEX after saving and finishing jobs.
+
+RuFLEX Studio stopped.
+

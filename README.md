@@ -1,9 +1,10 @@
-# RuFLEX V1.3 Alpha
+> **Linux x64:** используйте [START_HERE_RU.md](START_HERE_RU.md) — `bash INSTALL.sh`, затем `bash START.sh`. [Результаты Linux-проверок](docs/integration/v14-source/LINUX_REPORT_RU.md). Исторические Windows-статусы ниже сохранены для контекста.
 
-**Предрелиз для локального использования.** Интерфейс Studio по умолчанию на
-русском. Начните с [краткого руководства](docs/STUDIO_QUICK_START_RU.md).
-Проверенные сценарии, ограничения и известные проблемы описаны в
-[заметках к предрелизу](docs/releases/V1_3_ALPHA_PRERELEASE_RU.md).
+# RuFLEX V1.4 Integration Candidate
+
+**Интеграционный кандидат PR №11 + V1.4, не стабильный релиз.** Новые функции объединены; полная квалификация требуется отдельно. Интерфейс Studio по умолчанию на
+русском. Начните с [актуальной инструкции Windows](00_START_RU.md).
+Исторические заметки и научные документы относятся к их прежним ревизиям; актуальный ограниченный scope Windows указан в 00_START_RU.md.
 Это не стабильная production-версия и не обновление frozen-исследований.
 
 **RuFLEX is a local-first engineering Studio for building, inspecting and
@@ -40,14 +41,14 @@ train-only transformation contracts and leakage-audit evidence through reopen,
 lineage, Assurance and verification bundles.
 
 The current implementation state is tracked in
-[V1.3 status](docs/PRODUCT_V1_3_STATUS.md). It changes product runtime and QA
+[текущий статус и установка](00_START_RU.md). It changes product runtime and QA
 infrastructure only; it does not revise a frozen research protocol, result or
 scientific claim.
-The corresponding [Studio action inventory and QA map](docs/qa/V1_1_STUDIO_ACTION_INVENTORY.md)
+The corresponding [Studio action inventory](frontend/e2e/action-inventory.json)
 links real controls to their persisted outcome and browser route.
 ## Historical release and frozen research status
 
-- **Frozen product checkpoint:** RuFLEX V1.0.1 (current development: V1.3 Alpha).
+- **Frozen product checkpoint:** RuFLEX V1.0.1 (current development: V1.4 Beta Candidate).
 - **Product reference commit:** `8bbd46b2a349db88b98f8cbbbe95e18650c17569`.
   This identifies the inspected V1.0.1 product state; later documentation-only
   commits do not change its product subject or frozen research artifacts.
@@ -61,8 +62,8 @@ links real controls to their persisted outcome and browser route.
   `SUPPORTS_H3`, one `CONTRADICTS_H3`, and 13 `INCONCLUSIVE` H3 outcomes.
 
 For the V1.0.1 reference passport and links to its frozen evidence, see
-[Reference state](docs/CURRENT_STATE.md). Current product development is tracked
-in the V1.3 status linked above; these changes do not revise frozen studies.
+the original repository (not fully included in this runtime archive). Current product development is tracked
+in the startup guide linked above; these changes do not revise frozen studies.
 
 ## The position
 
@@ -170,33 +171,33 @@ data-dependent evidence, not a claim that RuFLEX universally reduces risk.
 
 ## Product evidence, not a slide deck
 
-The repository contains 20 tracked screenshots generated from real, persisted
-React Studio routes. Screenshots 01–19 are captured by the main product route;
-the Stability Lab view is captured by its dedicated multi-run route. Both create
-and inspect actual project evidence, and fail if their required route cannot be
-exercised.
+Historical product screenshots and receipts belong to their original revisions and are retained in this full integration checkout. The original executable capture routes remain in `frontend/e2e/product-evidence-capture.spec.ts` and `frontend/e2e/stability-lab.spec.ts`. Fresh V1.4 browser screenshots have not been generated; see the delivery report outside the runtime folder. Historical evidence does not qualify this candidate.
 
-- [Evidence manifest](docs/product/PRODUCT_V1_EVIDENCE_MANIFEST.md) maps every
-  screenshot to its persisted objects, claim boundary and E2E coverage.
-- [Product demonstration](docs/product/PRODUCT_V1_DEMONSTRATION.md) narrates
-  the captured path without promoting it to a benchmark result.
-- `frontend/e2e/product-evidence-capture.spec.ts` and
-  `frontend/e2e/stability-lab.spec.ts` are the executable capture routes;
-  `docs/product/screenshots/` contains all 20 generated images.
+## Windows: получить проверенную копию исходников
 
-Representative views:
+Используйте короткий новый каталог, например `C:\Projects\RuFLEX`. Не
+клонируйте поверх существующей программы или пользовательских проектов.
+Для локальной передачи исходников (PowerShell, обычные права):
 
-![FIS Workbench](docs/product/screenshots/03_fis_designer.png)
+```powershell
+$Source = 'C:\Projects\RuFLEX-QA-MVP'  # либо предоставленный адрес Git
+$Target = 'C:\Projects\RuFLEX'
+$Revision = 'ВСТАВЬТЕ_ПРОВЕРЕННЫЙ_ПОЛНЫЙ_SHA'
+git clone --no-checkout --no-hardlinks --config core.longpaths=true --config core.autocrlf=false $Source $Target
+if ($LASTEXITCODE -ne 0) { throw 'Не удалось получить исходники' }
+git -C $Target checkout --detach $Revision
+if ($LASTEXITCODE -ne 0) { throw 'Checkout завершился ошибкой' }
+git -C $Target status --short
+git -C $Target ls-files --deleted
+```
 
-![Training and Study evidence](docs/product/screenshots/05_training_and_study.png)
-
-![Lineage after reopen](docs/product/screenshots/15_lineage.png)
-
-![Stability Lab](docs/product/screenshots/20_stability_lab.png)
-
-These images prove the captured product route and its persisted objects. They
-do not prove field accuracy, universal stability, causal validity or safe
-deployment in every domain.
+В двух последних командах не должно быть записей. `core.longpaths` и
+`core.autocrlf` задаются только для новой копии до checkout. Не меняйте
+глобальные настройки Git, реестр или frozen-файлы, чтобы исправить длинные
+пути. На Windows 11 проверка `bf21d6c` не воспроизвела прежние ложные
+удаления; обе диагностические копии сохранили 2448 tracked-файлов и 68
+защищённых файлов A01. Короткий корень и локальная настройка остаются
+рекомендуемыми условиями.
 
 ## Run the Studio
 
@@ -211,8 +212,8 @@ records the verified installation and reopen checks.
 The scoped release-hardening record and remaining limitations are maintained in
 [release-candidate QA](docs/qa/V1_3_RELEASE_CANDIDATE_HARDENING.md).
 
-RuFLEX requires Python 3.11+ and Node.js for the Studio. Use Node.js 26
-(tested: 26.12.0) for this source candidate. The complete frontend toolchain
+RuFLEX requires Python 3.11+ and Node.js for the Studio. Use a supported Node.js version. Node.js 26.12.0 was tested historically;
+Windows stabilization uses Node.js 24.22.1 and npm 11.19.1. The complete frontend toolchain
 declares Node 22.22.2+ within 22.x, 24.15+ within 24.x, or 26+; older Node
 versions do not satisfy the installed test-tool dependencies.
 
@@ -226,21 +227,59 @@ cd ..
 ./scripts/run_studio.sh
 ```
 
-On Windows, use PowerShell from the repository root:
+### Нативная установка и запуск Windows
+
+Для V1.4 Beta Candidate используйте [00_START_RU.md](00_START_RU.md) и `INSTALL.cmd`. Это установочная копия исходников, а не готовый EXE. Чистая Windows-установка, визуальная приёмка и npm security gate не подтверждены. Сохраните прежнюю проверенную копию.
+
+Из нового каталога RuFLEX в обычном PowerShell (без администратора).
+Предварительно установите штатный Git, Python 3.11+ и поддерживаемый Node.js
+с npm. Для проверяемой Windows-среды STABILIZATION-03 использует Python
+3.13.12, Node.js 24.22.1 и npm 11.19.1. Следующие команды **скачивают**
+проектные зависимости (в том числе крупные ML-библиотеки):
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e '.[dev,studio]'
-Set-Location frontend
-npm.cmd ci
-Set-Location ..
-.\.venv\Scripts\python.exe scripts/run_studio.py
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[dev,studio]"
+.\.venv\Scripts\python.exe -m pip check
+Push-Location frontend
+npm ci
+Pop-Location
 ```
 
-The Python launcher also runs on Linux/macOS. It uses the same ports and
-environment overrides as the shell launcher and waits for both services to
-be ready. If startup fails or either service exits, it stops its own children.
-See [Windows startup and checks](docs/qa/WINDOWS_BROWSER_TESTS.md).
+Не копируйте `.venv` или `node_modules` из другой копии. `npm ci` использует
+`frontend/package-lock.json`; Python-версии в `pyproject.toml` заданы
+диапазонами, а не полным lock-файлом. Для точного воспроизведения проверенной
+среды используйте зафиксированные в её QA-отчёте версии и источник
+PyTorch CPU. Установка и тестирование в новой копии не должны изменять
+существующие проекты и их данные.
+
+Для браузерных тестов (дополнительная загрузка Chromium, не нужна
+обычному пользователю Studio):
+
+```powershell
+$env:PLAYWRIGHT_BROWSERS_PATH = (Join-Path (Get-Location) '.playwright-browsers')
+Push-Location frontend
+.\node_modules\.bin\playwright.cmd install chromium
+Pop-Location
+```
+
+После установки дважды щёлкните корневой `START.cmd` (или запустите
+`.\START.cmd`). Дождитесь сообщения `RuFLEX Studio is ready`, откройте
+http://127.0.0.1:5173/. API: http://127.0.0.1:8010/api/health.
+Порты должны быть свободны; запуск не завершает чужие процессы и не
+устанавливает пакеты. По умолчанию интерфейс русский. Для остановки
+дождитесь окончания сохранения/вычисления и нажмите Enter или Ctrl-C
+в окне запуска. На Windows принадлежащие запуску службы и их дочерние
+процессы освобождаются через существующий механизм Windows Job Object;
+это не обещание завершить активную вычислительную операцию.
+
+Переменные `RUFLEX_PYTHON`, `RUFLEX_API_PORT` и `RUFLEX_STUDIO_PORT`
+поддерживаются, как в Linux. Журналы запуска сохраняются в отдельной
+временной папке, указанной в консоли.
+
+Alternative launcher from PR #11: `.\.venv\Scripts\python.exe scripts/run_studio.py` (also usable on Linux/macOS). See [Windows startup and checks](docs/qa/WINDOWS_BROWSER_TESTS.md).
+
+### Linux
 
 After installing the Python and frontend dependencies, the simplest local
 start is one command from the repository root:
@@ -309,7 +348,7 @@ The V1.0.1 tracked-source checkpoint is
 Stability Lab RC1 and RC2 are historical release checkpoints, not separate
 products. Their receipts document the state at their respective freezes; the
 current product status is maintained in this README and
-[V1.3 status](docs/PRODUCT_V1_3_STATUS.md).
+[текущий статус и установка](00_START_RU.md).
 
 ## Read-only Python access
 

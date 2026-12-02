@@ -84,6 +84,7 @@ def _capabilities(**values: bool) -> ModelCapabilities:
 _ENTRIES = (
     ModelCatalogEntry("mamdani", "Type-1 Mamdani FIS", "Fuzzy", True, _capabilities(predict=True, exact_semantic_trace=True, exact_enumeration=True, rule_access=True, editable_components=True, export_fis=True), None),
     ModelCatalogEntry("sugeno", "Type-1 Sugeno FIS", "Fuzzy", True, _capabilities(predict=True, exact_semantic_trace=True, exact_enumeration=True, rule_access=True, editable_components=True), "MATLAB export is currently blocked for Sugeno to avoid semantic substitution."),
+    ModelCatalogEntry("deep_fuzzy_feature_learning", "Deep Neuro-Fuzzy", "Neuro-Fuzzy", True, _capabilities(fit=True, predict=True, structural_trace=True, rule_access=True), "Bounded numerical regression hierarchy; native Research inspection, no generic XAI, stagewise pretraining, pruning or causal claims."),
     ModelCatalogEntry("flat_neuro_fuzzy", "ANFIS / Flat neuro-fuzzy", "Fuzzy", True, _capabilities(fit=True, predict=True, predict_proba=True, gradient_access=True, differentiable=True, calibration=True, occlusion=True, shap=True, integrated_gradients=True, gradient_shap=True), "Trace availability depends on retained explicit fuzzy semantics."),
     ModelCatalogEntry("decision_tree", "Decision Tree", "Classical baseline", True, _capabilities(fit=True, predict=True, predict_proba=True, tree_structure=True, structural_trace=True, exact_tree_path=True, exact_enumeration=True, rule_access=True, tree_shap=True, occlusion=True, shap=True), "Exact execution path and model-specific TreeSHAP are separate evidence objects; TreeSHAP remains post-hoc attribution."),
     ModelCatalogEntry("random_forest", "Random Forest", "Classical baseline", True, _capabilities(fit=True, predict=True, predict_proba=True, tree_structure=True, structural_trace=True, tree_shap=True, occlusion=True, shap=True), "TreeSHAP attributes the full persisted forest aggregation; RuFLEX never presents one constituent path as an exact ensemble explanation."),
@@ -98,10 +99,15 @@ _ENTRIES = (
 # client can render a conservative form without claiming a parameter is used
 # by an adapter that ignores it.
 _TRAINING_RUNTIME: dict[str, dict] = {
+    "deep_fuzzy_feature_learning": {
+        "supported_tasks": ("regression",),
+        "defaults": {"seed": 42, "hidden_stages": 2, "group_size": 2, "concepts_per_block": 2, "max_rule_arity": 2, "max_rules": 8, "decision_input_mode": "final_only", "rule_generation_mode": "prototype", "max_epochs": 20, "learning_rate": .01, "batch_size": 32, "patience": 8},
+        "constraints": {"hidden_stages": {"minimum": 1, "maximum": 2}, "group_size": {"minimum": 1, "maximum": 8}, "concepts_per_block": {"minimum": 1, "maximum": 4}, "max_rule_arity": {"minimum": 1, "maximum": 3}, "max_rules": {"minimum": 1, "maximum": 32}, "decision_input_mode": {"enum": ["final_only", "all_stages", "raw_and_final", "raw_and_all_stages"]}, "rule_generation_mode": {"enum": ["prototype", "prototype_coverage"]}, "max_epochs": {"minimum": 1, "maximum": 200}, "learning_rate": {"exclusiveMinimum": 0.0, "maximum": 1.0}, "batch_size": {"minimum": 1, "maximum": 100000}, "patience": {"minimum": 1, "maximum": 200}},
+    },
     "flat_neuro_fuzzy": {
         "supported_tasks": ("binary_classification", "regression"),
-        "defaults": {"seed": 42, "max_epochs": 20, "learning_rate": 0.01, "batch_size": 32, "patience": 8, "max_rules": 8},
-        "constraints": {"max_epochs": {"minimum": 1, "maximum": 2000}, "learning_rate": {"exclusiveMinimum": 0.0, "maximum": 1.0}, "batch_size": {"minimum": 1, "maximum": 100000}, "patience": {"minimum": 1, "maximum": 2000, "nullable": True}, "max_rules": {"minimum": 1, "maximum": 128}},
+        "defaults": {"seed": 42, "max_epochs": 20, "learning_rate": 0.01, "batch_size": 32, "patience": 8, "max_rules": 8, "rule_generation_mode": "prototype", "membership_kind": "gaussian"},
+        "constraints": {"membership_kind": {"enum": ["gaussian", "sigmoid"]}, "max_epochs": {"minimum": 1, "maximum": 2000}, "learning_rate": {"exclusiveMinimum": 0.0, "maximum": 1.0}, "batch_size": {"minimum": 1, "maximum": 100000}, "patience": {"minimum": 1, "maximum": 2000, "nullable": True}, "max_rules": {"minimum": 1, "maximum": 128}, "rule_generation_mode": {"enum": ["prototype", "prototype_coverage"]}},
     },
     "linear": {
         "supported_tasks": ("binary_classification", "regression"),
@@ -190,7 +196,7 @@ def _declared_model_capability_contracts() -> list[ModelCapabilityContract]:
             capabilities=entry.capabilities, supported_explainers=explainers,
             export_formats=("matlab_fis",) if entry.capabilities.export_fis else (),
             config_schema={"type": "object", "additionalProperties": False, "properties": constraints}, defaults=defaults,
-            parameter_constraints=constraints, optional_dependencies=("torch",) if entry.key == "flat_neuro_fuzzy" else (),
+            parameter_constraints=constraints, optional_dependencies=("torch",) if entry.key in {"flat_neuro_fuzzy", "deep_fuzzy_feature_learning"} else (),
             evidence_objects_produced=("TrainingRun", "ModelArtifact") if trainable else ("FISSpec", "FISEvaluation"),
             limitations=tuple(item for item in (entry.limitation,) if item),
         ))

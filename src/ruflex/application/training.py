@@ -96,7 +96,7 @@ def _provenance(contract, split, *, split_seed: int, validation_fraction: float,
         test_fraction=test_fraction,
         train_count=int(split.train_features.shape[0]),
         validation_count=int(split.validation_features.shape[0]),
-        test_count=int(split.test_features.shape[0]),
+        test_count=len(split.test_indices),
     )
 
 
@@ -153,11 +153,36 @@ def _final_test_path(project_root: Path, final_test_id: UUID) -> Path:
     return _final_tests_root(project_root) / f"{final_test_id}.json"
 
 
+def _research_access_path(project_root: Path, fingerprint: str) -> Path:
+    # Hash the identifier for a safe path, including any legacy fingerprint.
+    return Path(project_root).resolve() / "analyses" / "research-test-access" / (hashlib.sha256(fingerprint.encode()).hexdigest() + ".json")
+
+
+def record_research_test_access(project_root: Path, fingerprint: str, evaluation_ids: list[str], experiment_id: str, *, threshold_ids: dict[str, str] | None = None) -> None:
+    _ensure_validation_policy_selection_open(project_root, fingerprint)
+    _record_test_access(project_root, fingerprint, evaluation_ids, experiment_id, threshold_ids=threshold_ids)
+
+
+def _record_test_access(project_root: Path, fingerprint: str, evaluation_ids: list[str], experiment_id: str, *, threshold_ids: dict[str, str] | None = None) -> Path:
+    """Use the shared dataset TEST gate before inference, not after a result is saved."""
+    path = _research_access_path(project_root, fingerprint)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x", encoding="utf-8") as handle:
+        json.dump({"dataset_fingerprint": fingerprint, "evaluation_ids": evaluation_ids,
+                   "experiment_id": experiment_id, "opened_at": datetime.now(timezone.utc).isoformat(),
+                   **({"threshold_ids": threshold_ids} if threshold_ids is not None else {})}, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    return path
+
+
 def _ensure_validation_policy_selection_open(project_root: Path, dataset_fingerprint: str | None = None) -> None:
     """Refuse fitting/selection only for a dataset revision whose holdout was opened."""
     fingerprint = dataset_fingerprint or load_dataset_contract(project_root).dataset_fingerprint
     if fingerprint is None:
         raise TrainingError("Cannot establish dataset identity for the final-test policy boundary.")
+    if _research_access_path(project_root, fingerprint).exists():
+        raise TrainingError("TEST access is already recorded; training and validation selection are closed for this dataset revision.")
     for path in _final_tests_root(project_root).glob("*.json"):
         try:
             UUID(path.stem)
@@ -258,8 +283,15 @@ def _make_concept_variable(name: str) -> VariableSpec:
     )
 
 
-def _build_flat_spec(frame, feature_columns: list[str], *, max_rules: int = 8) -> ShallowModelSpec:
-    variables = tuple(_make_input_variable(frame, column) for column in feature_columns)
+def _build_flat_spec(frame, feature_columns: list[str], *, max_rules: int = 8, rule_generation_mode: str = "prototype", membership_kind: str = "gaussian") -> ShallowModelSpec:
+    from ruflex.models.flat_nf.membership import validate_membership_kind, sigmoid_input_variable, sigmoid_concept_variable
+    validate_membership_kind(membership_kind)
+    if rule_generation_mode not in {"prototype", "prototype_coverage"}:
+        raise TrainingError("FNF rule generation must be prototype or prototype_coverage.")
+    minimum = (len(feature_columns) + 1) // 2
+    if rule_generation_mode == "prototype_coverage" and max_rules < minimum:
+        raise TrainingError(f"Full antecedent coverage requires at least {minimum} rules for {len(feature_columns)} features at arity <= 2; budget={max_rules}.")
+    variables = tuple(sigmoid_input_variable(column, frame[column].to_numpy()) if membership_kind == "sigmoid" else _make_input_variable(frame, column) for column in feature_columns)
     concept_count = max(1, min(4, len(variables)))
     concept_names = tuple(f"flat_concept_{index + 1}" for index in range(concept_count))
     feature_block = TransparentBlockSpec(
@@ -270,9 +302,9 @@ def _build_flat_spec(frame, feature_columns: list[str], *, max_rules: int = 8) -
         concept_names=concept_names,
         max_rule_arity=min(2, len(variables)),
         max_rules=max_rules,
-        rule_generation_mode="prototype",
+        rule_generation_mode=rule_generation_mode,
     )
-    decision_variables = tuple(_make_concept_variable(name) for name in concept_names)
+    decision_variables = tuple(sigmoid_concept_variable(name) if membership_kind == "sigmoid" else _make_concept_variable(name) for name in concept_names)
     decision_layer = DecisionLayerSpec(
         name="flat_decision",
         variables=decision_variables,
@@ -280,7 +312,7 @@ def _build_flat_spec(frame, feature_columns: list[str], *, max_rules: int = 8) -
         output_names=("target",),
         max_rule_arity=min(2, len(decision_variables)),
         max_rules=max_rules,
-        rule_generation_mode="prototype",
+        rule_generation_mode=rule_generation_mode,
     )
     return ShallowModelSpec(
         input_dim=len(variables),
@@ -712,7 +744,10 @@ def trace_decision_tree(project_root: Path, run_id: UUID, sample: dict[str, floa
     if tuple(columns) != tuple(run.feature_columns) or normalization.feature_columns != tuple(columns):
         raise TrainingError("Exact tree path feature order does not match the frozen TrainingRun.")
     transformed = normalization.transform_array(np.asarray([[input_values[column] for column in columns]], dtype=float))[0]
-    normalized = {column: float(transformed[index]) for index, column in enumerate(columns)}
+    # The reported path value is the actual float32 inference input, promoted
+    # to Python float for comparison against the unrounded double threshold.
+    effective = np.asarray(transformed, dtype=np.float32)
+    normalized = {column: float(effective[index]) for index, column in enumerate(columns)}
     tree = payload["tree"]; node = 0; steps: list[TreePathStep] = []
     while tree["children_left"][node] != -1:
         index = tree["feature_index"][node]; column = columns[index]; threshold = float(tree["threshold"][node]); value = normalized[column]
@@ -769,9 +804,15 @@ def _preprocessing_payload(contract, split) -> dict:
     }
 
 
-def _persist_preprocessing_artifact(project_root: Path, contract, split) -> str:
+def _persist_preprocessing_artifact(project_root: Path, contract, split, *, bind_implicit_validation: bool = False) -> str:
     """Persist the exact serialized train-only transformation."""
     payload = _preprocessing_payload(contract, split)
+    if bind_implicit_validation:
+        # Identity metadata only; no VALIDATION/TEST values enter preprocessing.
+        payload["implicit_validation_membership"] = {
+            "split_identity": _split_identity(contract.dataset_fingerprint, split),
+            "row_identities": [row_identity(contract.dataset_fingerprint, int(i)) for i in split.validation_indices],
+        }
     ref = ArtifactStore(project_root).ingest_bytes(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8"),
         metadata=ArtifactMetadata(
@@ -798,7 +839,15 @@ def train_flat_neuro_fuzzy(
     validation_fraction: float = 0.2,
     test_fraction: float = 0.2,
     max_rules: int = 8,
+    membership_kind: str = "gaussian",
 ) -> TrainingRun:
+    from ruflex.models.flat_nf.membership import validate_membership_kind
+    validate_membership_kind(membership_kind)
+    if membership_kind == "sigmoid":
+        return train_model(project_root, model_kind="flat_neuro_fuzzy", membership_kind=membership_kind, seed=seed,
+                           split_seed=split_seed, training_seed=training_seed, max_epochs=max_epochs, learning_rate=learning_rate,
+                           batch_size=batch_size, patience=patience, validation_fraction=validation_fraction,
+                           test_fraction=test_fraction, max_rules=max_rules)
     _ensure_validation_policy_selection_open(project_root)
     if max_epochs <= 0:
         raise TrainingError("max_epochs must be positive.")
@@ -1304,6 +1353,11 @@ def _execute_study_job(project_root: Path, job_id: UUID) -> None:
                     completed_adapter = resolve_run_adapter(completed_run, registry=registry)
                     if completed_adapter.descriptor.identity != adapter.descriptor.identity:
                         raise TrainingError("Completed seed run uses a different model adapter than its persisted StudyJob.")
+                    if job.model_kind == "flat_neuro_fuzzy" and completed_run.adapter_key in (None, "native_flat_neuro_fuzzy"):
+                        from ruflex.models.flat_nf.membership import validate_run_membership
+                        validate_run_membership(completed_run)
+                        if completed_run.model_spec.get("membership_kind", "gaussian") != job.execution_config.get("membership_kind", "gaussian"):
+                            raise TrainingError("Completed Flat NF seed membership differs from its frozen StudyJob.")
                     successful_runs.append(completed_run)
                 except Exception as error:
                     state.status = "FAILED"; state.error = f"Persisted TrainingRun cannot be reopened: {error}"
@@ -1903,6 +1957,7 @@ def evaluate_final_test(
     threshold_id: UUID | None = None,
     selective_policy_id: UUID | None = None,
     stability_gate_policy_id: UUID | None = None,
+    research_experiment_id: str | None = None,
 ) -> FinalTestEvaluation:
     """Explicitly evaluate the frozen final-test split without any test-time fitting.
 
@@ -1913,6 +1968,20 @@ def evaluate_final_test(
     evaluation = load_validation_evaluation(project_root, evaluation_id)
     run = load_training_run(project_root, evaluation.run_id)
     contract = load_dataset_contract(project_root)
+    access = _research_access_path(project_root, contract.dataset_fingerprint)
+    if research_experiment_id is not None and not access.exists():
+        raise TrainingError("Research TEST requires a durable frozen matrix access marker.")
+    if access.exists():
+        marker = json.loads(access.read_text(encoding="utf-8"))
+        if not isinstance(marker, dict) or str(marker.get("experiment_id", "")).startswith("analysis:"):
+            raise TrainingError("USED_PARTIAL: FINAL-TEST access was recorded before an interrupted Analysis operation. Do not retry or tune this dataset revision.")
+        if (research_experiment_id is None or marker.get("experiment_id") != research_experiment_id
+                or marker.get("dataset_fingerprint") != contract.dataset_fingerprint
+                or str(evaluation_id) not in marker["evaluation_ids"]
+                or max(run.created_at, evaluation.created_at) > datetime.fromisoformat(marker["opened_at"])
+                or any(value is not None for value in (calibration_id, selective_policy_id, stability_gate_policy_id))
+                or marker.get("threshold_ids", {}).get(str(evaluation_id)) != (None if threshold_id is None else str(threshold_id))):
+            raise TrainingError("This policy is not in the Research Studio matrix frozen before TEST access.")
     if run.dataset_fingerprint is None or run.dataset_artifact_sha256 is None:
         raise TrainingError("Final-test evaluation requires dataset provenance on the frozen TrainingRun.")
     if contract.dataset_fingerprint != run.dataset_fingerprint or contract.source_artifact_sha256 != run.dataset_artifact_sha256:
@@ -1977,6 +2046,14 @@ def evaluate_final_test(
         raise TrainingError(
             "Frozen TrainingRun lacks DatasetContract fingerprint; cannot establish typed final-test row identities."
         )
+
+    policy_frozen_at = max(
+        item.created_at
+        for item in [run, evaluation, calibration, threshold, selective_policy, stability_gate_policy]
+        if item is not None
+    )
+    if research_experiment_id is not None and policy_frozen_at > datetime.fromisoformat(marker["opened_at"]):
+        raise TrainingError("Research TEST policy was created after the frozen matrix access.")
 
     # Collect prior final-test evidence for this dataset revision. Repeating an
     # identical frozen policy is idempotent. Different policies are allowed only
@@ -2046,11 +2123,6 @@ def evaluate_final_test(
             "row_identities": sorted(row_identity(run.dataset_fingerprint, int(value)) for value in np.asarray(split.test_indices, dtype=int).reshape(-1)),
         },
     )
-    policy_frozen_at = max(
-        item.created_at
-        for item in [run, evaluation, calibration, threshold, selective_policy, stability_gate_policy]
-        if item is not None
-    )
     if prior_final_tests:
         dataset_test_unlock_at = min(
             prior.dataset_test_unlock_at or prior.created_at
@@ -2090,8 +2162,19 @@ def evaluate_final_test(
                     "RuFLEX will not compare policies on different holdout cases under one dataset final-test gate."
                 )
     else:
-        dataset_test_unlock_at = datetime.now(timezone.utc)
+        dataset_test_unlock_at = (datetime.fromisoformat(marker["opened_at"])
+                                  if research_experiment_id is not None else datetime.now(timezone.utc))
 
+    # All pre-existing identity, policy and holdout checks have succeeded.
+    # Ordinary Analysis must close the same durable boundary as Research before
+    # the first TEST inference. A failed/interrupted write leaves the marker in
+    # place; it is never automatically resumed. On success the persisted
+    # FinalTestEvaluation replaces the transient marker as the durable gate.
+    pending_access = None
+    if research_experiment_id is None:
+        if not verify_training_model_artifact(project_root, run):
+            raise TrainingError("The frozen model artifact is missing or damaged.")
+        pending_access = _record_test_access(project_root, run.dataset_fingerprint, [str(evaluation_id)], f"analysis:{evaluation_id}")
     raw_predictions = _predict_persisted_run_normalized(project_root, run, split.test_features)
     targets = np.asarray(split.test_targets, dtype=float).reshape(-1)
     source_rows = np.asarray(split.test_indices, dtype=int).reshape(-1)
@@ -2239,6 +2322,8 @@ def evaluate_final_test(
         _final_tests_root(project_root) / "active-final-test.json",
         json.dumps({"final_test_id": str(result.final_test_id)}, indent=2, sort_keys=True),
     )
+    if pending_access is not None:
+        pending_access.unlink()
     return result
 
 
@@ -2253,6 +2338,21 @@ def load_final_test_evaluation(project_root: Path, final_test_id: UUID) -> Final
 
 def load_latest_final_test_evaluation(project_root: Path) -> FinalTestEvaluation:
     pointer_path = _final_tests_root(project_root) / "active-final-test.json"
+    try:
+        contract = load_dataset_contract(project_root)
+    except FileNotFoundError:
+        contract = None
+    if contract is not None:
+        access = _research_access_path(project_root, contract.dataset_fingerprint)
+        if access.exists():
+            try:
+                marker = json.loads(access.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as error:
+                raise TrainingError("USED_PARTIAL: the recorded TEST boundary cannot be verified.") from error
+            if not isinstance(marker, dict) or marker.get("dataset_fingerprint") != contract.dataset_fingerprint or not marker.get("experiment_id"):
+                raise TrainingError("USED_PARTIAL: TEST boundary identity cannot be verified.")
+            if str(marker["experiment_id"]).startswith("analysis:") or not pointer_path.is_file():
+                raise TrainingError("USED_PARTIAL: TEST access is recorded; no completed Analysis result can be confirmed. Do not repeat TEST or tune.")
     try:
         pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
         final_test_id = UUID(pointer["final_test_id"])

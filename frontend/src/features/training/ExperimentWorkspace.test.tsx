@@ -362,13 +362,17 @@ describe("ExperimentWorkspace dynamic model controls", () => {
     studioApi.startStudyJob.mockRejectedValueOnce(new ProductApiError({ code: "VALIDATION_FAILED", status: 422, detail: { code: "RUNTIME_INCOMPATIBLE", message: "Selected runtime cannot execute this request." } }));
     const completed = { job_id: "job-1", name: "Study", model_kind: "flat_neuro_fuzzy", selection_metric: "f1", status: "SUCCEEDED", cancel_requested: false, seed_states: [], study_id: "study-1", error: null, execution_backend: "LOCAL", execution_backend_key: "local_executor", execution_config: {}, recovery_count: 0, recovery_note: null };
     studioApi.startStudyJob.mockResolvedValueOnce(completed);
-    studioApi.getLatestTrainingStudy.mockResolvedValue({ study_id: "study-1", selection_metric: "f1", selected_run_id: null, seed_runs: [] });
-    render(<ExperimentWorkspace project={project} dataset={dataset as never} run={null} study={null} theme={"light" as never} onRun={vi.fn()} onStudy={vi.fn()} />);
+    const restoredStudy = { study_id: "study-1", selection_metric: "f1", selected_run_id: null, seed_runs: [] };
+    const onStudy = vi.fn();
+    studioApi.getLatestTrainingStudy.mockResolvedValue(restoredStudy);
+    render(<ExperimentWorkspace project={project} dataset={dataset as never} run={null} study={null} theme={"light" as never} onRun={vi.fn()} onStudy={onStudy} />);
 
     const start = await screen.findByRole("button", { name: "Run multi-seed study" });
     await waitFor(() => expect(start).toBeEnabled());
     fireEvent.click(start);
-    expect(await screen.findByRole("status")).toHaveTextContent("Retry uses the same request ID");
+    const retryNotice = await screen.findByText(/Study submission status is uncertain\. Retry uses the same request ID/);
+    expect(retryNotice).toHaveAttribute("role", "status");
+    expect(retryNotice).toHaveTextContent("Retry uses the same request ID");
     fireEvent.click(screen.getByRole("button", { name: "Retry same Study request" }));
     await waitFor(() => expect(studioApi.startStudyJob).toHaveBeenCalledTimes(2));
     expect(await screen.findByRole("alert")).toHaveTextContent("Selected runtime cannot execute this request.");
@@ -377,6 +381,8 @@ describe("ExperimentWorkspace dynamic model controls", () => {
     expect(studioApi.startStudyJob.mock.calls[1]).toEqual(studioApi.startStudyJob.mock.calls[0]);
     expect(studioApi.startStudyJob.mock.calls[2]).toEqual(studioApi.startStudyJob.mock.calls[0]);
     expect(studioApi.startStudyJob.mock.calls[0][1].client_request_id).toMatch(/^[0-9a-f-]{36}$/i);
+    await waitFor(() => expect(onStudy).toHaveBeenCalledWith(restoredStudy));
+    expect(screen.queryByText(/Retry uses the same request ID/)).not.toBeInTheDocument();
   });
 
   it("explains that a cancelled StudyJob is terminal and its completed fits are retained", async () => {

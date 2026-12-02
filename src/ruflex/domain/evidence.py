@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
+import json
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -60,6 +62,20 @@ class ExplanationContract(BaseModel):
         "Occlusion measures prediction change after replacing one feature with a train-derived reference. "
         "It is post-hoc attribution, not an exact computation trace and not a causal effect."
     )
+
+
+FROZEN_BACKGROUND_METHODS = frozenset({"gradient_shap_train_background", "permutation_shap_train_background"})
+FROZEN_BACKGROUND_VERSION = "2"
+
+
+def explanation_reference_identity(explanation: ExplanationContract) -> str:
+    """Bind new SHAP background provenance without changing legacy identities."""
+    payload = {"run_id": str(explanation.run_id), "method": explanation.method,
+               "reference_definition": explanation.reference_definition}
+    if explanation.method in FROZEN_BACKGROUND_METHODS and explanation.explainer_version == FROZEN_BACKGROUND_VERSION:
+        payload["background_provenance"] = explanation.generation_parameters.get("background_provenance")
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    return f"explanation-reference:{hashlib.sha256(encoded).hexdigest()}"
 
 
 class ExplanationCheckItem(BaseModel):

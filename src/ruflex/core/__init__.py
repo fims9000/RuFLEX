@@ -3,6 +3,7 @@ from .membership import (
     GaussianMembershipSpec,
     GeneralizedBellMembershipSpec,
     MembershipFunctionSpec,
+    SigmoidMembershipSpec,
     TrapezoidalMembershipSpec,
     TriangularMembershipSpec,
 )
@@ -14,6 +15,7 @@ __all__ = [
     "GaussianMembershipSpec",
     "GeneralizedBellMembershipSpec",
     "MembershipFunctionSpec",
+    "SigmoidMembershipSpec",
     "MembershipKind",
     "NormalizationMode",
     "RuleBaseSpec",

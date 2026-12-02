@@ -10,7 +10,39 @@ const extraMethods: Record<string, string[]> = {
   logistic_regression: ["shap"], decision_tree: ["tree_shap"], random_forest: ["shap"],
   gradient_boosting: ["tree_shap"], mlp: ["shap"], flat_neuro_fuzzy: ["integrated_gradients", "gradient_shap"],
 };
-const nav = (page: Page, name: string) => page.getByRole("navigation", { name: "Разделы Studio" }).getByRole("button", { name });
+const ru = process.env.VITE_RUFLEX_UI_LANG === "ru";
+const label = (en: string, russian: string) => ru ? russian : en;
+const nav = (page: Page, name: string) => {
+  const navigation = page.getByRole("navigation", { name: label("Workbench navigation", "Разделы Studio") });
+  const titles: Record<string, string> = { "Данные": "DATA", "Обучение": "STUDIES", "Анализ": "ANALYSES", "Доказательства": "EVIDENCE" };
+  return ru ? navigation.getByRole("button", { name, exact: true }) : navigation.getByTitle(titles[name], { exact: true });
+};
+
+async function readSaved(page: Page, sessionId: string, route: string) {
+  const response = await page.request.get(`http://127.0.0.1:8010/api/projects/${sessionId}/${route}`);
+  expect(response.status(), await response.text()).toBe(200);
+  return response.json();
+}
+
+async function expectSavedJob(page: Page, sessionId: string, jobId: string, kind: "explanation_generation" | "explanation_check") {
+  const job = page.getByTestId("explanation-job");
+  await expect(job).toHaveAttribute("data-job-id", jobId);
+  await expect(job).toHaveAttribute("data-state", "succeeded", { timeout: 30_000 });
+  // StatusBadge has an aria-hidden decorative dot in its textContent.
+  // Scope the exact localized label to this job's visible success badge, not
+  // to a loose substring elsewhere on the page. The technical state above
+  // and the independently persisted job below remain separate assertions.
+  const message = kind === "explanation_generation" ? label("Explanation saved", "Объяснение сохранено") : label("Check saved", "Проверка сохранена");
+  const badge = job.locator(".status-badge.status-success");
+  await expect(badge).toBeVisible();
+  await expect(badge.locator('span[aria-hidden="true"]')).toHaveText("●");
+  await expect(badge).toHaveText(`●${message}`);
+  const saved = await readSaved(page, sessionId, `evidence/explanation-jobs/${jobId}`);
+  expect(saved.job_id).toBe(jobId);
+  expect(saved.kind).toBe(kind);
+  expect(saved.status).toBe("succeeded");
+  return saved;
+}
 
 function uploadedCsv(task: "regression" | "binary_classification"): string {
   const rows = ["sample_id,temperature,torque,mode,excluded_hint,target"];
@@ -35,11 +67,11 @@ async function capture(page: Page, testInfo: TestInfo, name: string) {
 
 async function createProject(page: Page, path: string, practice: boolean) {
   await page.goto("/");
-  await page.getByLabel("Папка проекта").fill(path);
-  await page.getByLabel("Название проекта").fill("Проверка моделей на учебных данных");
-  await page.getByLabel("Тип нового проекта").selectOption(practice ? "practice" : "empty");
+  await page.getByLabel(label("Project path", "Папка проекта")).fill(path);
+  await page.getByLabel(label("Project name", "Название проекта")).fill("Проверка моделей на учебных данных");
+  await page.getByLabel(label("New project type", "Тип нового проекта")).selectOption(practice ? "practice" : "empty");
   const response = page.waitForResponse((item) => item.url().endsWith("/api/projects") && item.request().method() === "POST");
-  await page.getByRole("button", { name: "Создать проект", exact: true }).click();
+  await page.getByRole("button", { name: label("Create project", "Создать проект"), exact: true }).click();
   expect((await response).status()).toBe(201);
   return (await (await response).json()).session_id as string;
 }
@@ -47,12 +79,12 @@ async function createProject(page: Page, path: string, practice: boolean) {
 async function importUserCsv(page: Page, task: "regression" | "binary_classification") {
   await nav(page, "Данные").click();
   const inspected = page.waitForResponse((item) => item.url().endsWith("/api/projects/dataset/import/inspect") && item.request().method() === "POST");
-  await page.getByLabel("Файл CSV или XLSX").setInputFiles({ name: "measurements.csv", mimeType: "text/csv", buffer: Buffer.from(uploadedCsv(task)) });
+  await page.getByLabel(label("Dataset CSV or XLSX file", "Файл CSV или XLSX")).setInputFiles({ name: "measurements.csv", mimeType: "text/csv", buffer: Buffer.from(uploadedCsv(task)) });
   expect((await inspected).status()).toBe(200);
-  await page.getByLabel("Целевой столбец", { exact: true }).selectOption("target");
-  await page.getByLabel("Задача", { exact: true }).selectOption(task);
-  await page.getByLabel("Роль столбца sample_id").selectOption("id");
-  await page.getByLabel("Роль столбца excluded_hint").selectOption("excluded");
+  await page.getByLabel(label("Target", "Целевой столбец"), { exact: true }).selectOption("target");
+  await page.getByLabel(label("Task", "Задача"), { exact: true }).selectOption(task);
+  await page.getByLabel(label("Role for sample_id", "Роль столбца sample_id")).selectOption("id");
+  await page.getByLabel(label("Role for excluded_hint", "Роль столбца excluded_hint")).selectOption("excluded");
   const imported = page.waitForResponse((item) => item.url().endsWith("/api/projects/dataset/import") && item.request().method() === "POST");
   await page.locator('[data-ruflex-action="dataset.continue"]').click();
   expect((await imported).status()).toBe(200);
@@ -60,7 +92,7 @@ async function importUserCsv(page: Page, task: "regression" | "binary_classifica
   expect(contract.feature_columns).toEqual(["temperature", "torque", "mode"]);
   expect(contract.id_columns).toEqual(["sample_id"]);
   expect(contract.excluded_columns).toEqual(["excluded_hint"]);
-  await expect(page.getByLabel("Модель для обучения")).toBeVisible();
+  await expect(page.getByLabel(label("Training model", "Модель для обучения"))).toBeVisible();
   return contract;
 }
 
@@ -116,17 +148,18 @@ test.describe("each catalog model has a real Russian user route", () => {
         await nav(page, "Доказательства").click();
         const methods = ["occlusion", ...(task === "binary_classification" ? extraMethods[family] : [])];
         let lastExplanationId: string | null = null;
-        const checks: Array<{ method: string; status: string | null }> = [];
+        const checks: Array<{ method: string; status: string | null; explanation_id: string; check_id: string; generation_job_id: string; check_job_id: string }> = [];
         for (const method of methods) {
           await page.getByLabel("Метод объяснения").selectOption(method);
           const generationStarted = page.waitForResponse((item) => item.url().endsWith("/api/projects/evidence/explanation-jobs") && item.request().method() === "POST");
           await page.locator('[data-ruflex-action="explanation.generate"]').click();
           const generationJob = await (await generationStarted).json();
-          await expect(page.getByTestId("explanation-job")).toContainText(generationJob.job_id.slice(0, 12));
-          await expect(page.getByTestId("explanation-job")).toContainText("SUCCEEDED", { timeout: 30_000 });
+          expect((await generationStarted).status()).toBe(202);
+          const completedGeneration = await expectSavedJob(page, sessionId, generationJob.job_id, "explanation_generation");
           const saved = await page.request.get(`http://127.0.0.1:8010/api/projects/${sessionId}/evidence/explanations/latest`);
           expect(saved.status()).toBe(200);
           const explanation = await saved.json();
+          expect(explanation.explanation_id).toBe(completedGeneration.output.explanation_id);
           expect(explanation.run_id).toBe(run.run_id);
           expect(explanation.family).toBe(method);
           expect(explanation.explanation_id).not.toBe(lastExplanationId);
@@ -135,10 +168,14 @@ test.describe("each catalog model has a real Russian user route", () => {
           const checkStarted = page.waitForResponse((item) => item.url().endsWith("/api/projects/evidence/explanation-check-jobs") && item.request().method() === "POST");
           await page.locator('[data-ruflex-action="explanation.check"]').click();
           const checkJob = await (await checkStarted).json();
-          await expect(page.getByTestId("explanation-job")).toContainText(checkJob.job_id.slice(0, 12));
-          await expect(page.getByTestId("explanation-job")).toContainText("SUCCEEDED", { timeout: 30_000 });
+          expect((await checkStarted).status()).toBe(202);
+          const completedCheck = await expectSavedJob(page, sessionId, checkJob.job_id, "explanation_check");
           await expect(page.getByTestId("explanation-check-status")).toHaveAttribute("data-status", /^(PASSED_AVAILABLE_CHECKS|WARNING)$/, { timeout: 30_000 });
-          checks.push({ method, status: await page.getByTestId("explanation-check-status").getAttribute("data-status") });
+          const savedCheck = await readSaved(page, sessionId, `evidence/explanation-checks/${completedCheck.output.check_id}`);
+          expect(savedCheck.explanation_id).toBe(explanation.explanation_id);
+          expect(savedCheck.check_id).toBe(completedCheck.output.check_id);
+          expect(savedCheck.status).toBe(await page.getByTestId("explanation-check-status").getAttribute("data-status"));
+          checks.push({ method, status: savedCheck.status, explanation_id: explanation.explanation_id, check_id: savedCheck.check_id, generation_job_id: generationJob.job_id, check_job_id: checkJob.job_id });
         }
         await nav(page, "Анализ").click();
         await expect(page.getByRole("heading", { name: "Финальный тест закрыт", exact: true })).toBeVisible();
@@ -167,6 +204,12 @@ test.describe("each catalog model has a real Russian user route", () => {
         expect((await reopenedExplanation.json()).explanation_id).toBe(lastExplanationId);
         await nav(page, "Анализ").click();
         await expect(page.getByRole("heading", { name: "Результат финального теста сохранён отдельно" })).toBeVisible();
+        expect(await readSaved(page, reopenedSessionId, `analyses/final-test/${finalEvidence.final_test_id}`)).toEqual(finalEvidence);
+        for (const check of checks) {
+          const persistedCheck = await readSaved(page, reopenedSessionId, `evidence/explanation-checks/${check.check_id}`);
+          expect(persistedCheck.explanation_id).toBe(check.explanation_id);
+          expect(persistedCheck.status).toBe(check.status);
+        }
         await testInfo.attach("persisted-model-route.json", { body: JSON.stringify({ model, task, run_id: run.run_id, model_artifact_sha256: run.model_artifact_sha256, metrics: run.validation_metrics, methods, checks, final_test_id: finalEvidence.final_test_id, reopen_verified: true, fixture_only: true }, null, 2), contentType: "application/json" });
         expect(browserErrors).toEqual([]);
       });
@@ -216,7 +259,7 @@ test("an uploaded XLSX trains a classifier with categories and missing values an
   ].join("\n");
   const buffer = Buffer.from(execFileSync(python, ["-c", script], { encoding: "utf8" }).trim(), "base64");
   const path = join(tmpdir(), `ruflex-xlsx-classifier-${Date.now()}`);
-  await createProject(page, path, false);
+  const initialSessionId = await createProject(page, path, false);
   await nav(page, "Данные").click();
   await page.getByLabel("Файл CSV или XLSX").setInputFiles({ name: "measurements.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer });
   await expect(page.getByLabel("Целевой столбец", { exact: true }).locator('option[value="target"]')).toHaveCount(1);
@@ -239,8 +282,14 @@ test("an uploaded XLSX trains a classifier with categories and missing values an
   expect(run.validation_metrics.f1).toEqual(expect.any(Number));
   await page.getByRole("button", { name: "Объяснить прогноз", exact: true }).click();
   await expect(page.getByTestId("run-capability-negotiation")).toContainText("occlusion");
+  const generationStarted = page.waitForResponse(item => item.url().endsWith("/api/projects/evidence/explanation-jobs") && item.request().method() === "POST");
   await page.locator('[data-ruflex-action="explanation.generate"]').click();
-  await expect(page.getByTestId("explanation-job")).toContainText("SUCCEEDED", { timeout: 30_000 });
+  expect((await generationStarted).status()).toBe(202);
+  const generation = await (await generationStarted).json();
+  const completed = await expectSavedJob(page, initialSessionId, generation.job_id, "explanation_generation");
+  const explanation = await readSaved(page, initialSessionId, `evidence/explanations/${completed.output.explanation_id}`);
+  expect(explanation.run_id).toBe(run.run_id);
+  expect(explanation.family).toBe("occlusion");
   await expect(page.getByTestId("explanation-attribution-chart").locator(".attribution-chart-row")).toHaveCount(3);
   await page.getByRole("button", { name: "Закрыть", exact: true }).click();
   await page.getByLabel("Папка проекта").fill(path);
@@ -253,63 +302,135 @@ test("an uploaded XLSX trains a classifier with categories and missing values an
   expect(restored.profile.row_count).toBe(96);
   await nav(page, "Доказательства").click();
   await expect(page.getByTestId("explanation-attribution-chart").locator(".attribution-chart-row")).toHaveCount(3);
+  expect(await readSaved(page, sessionId, `evidence/explanations/${explanation.explanation_id}`)).toEqual(explanation);
+  expect((await readSaved(page, sessionId, `training/runs/${run.run_id}`)).model_artifact_sha256).toBe(run.model_artifact_sha256);
+  await testInfo.attach("xlsx-reopen-binding.json", { body: JSON.stringify({ run_id: run.run_id, explanation_id: explanation.explanation_id, job_id: generation.job_id, dataset_fingerprint: frozenContract.dataset_fingerprint, reopen_verified: true }, null, 2), contentType: "application/json" });
 });
 
 test("a completed practice project can switch to the user's CSV without mixing saved results", async ({ page }, testInfo) => {
-  test.skip(process.env.VITE_RUFLEX_UI_LANG !== "ru", "Run with VITE_RUFLEX_UI_LANG=ru");
   test.setTimeout(120_000);
   const path = join(tmpdir(), `ruflex-practice-to-own-file-${Date.now()}`);
-  await createProject(page, path, true);
-  await page.getByLabel("Модель для обучения").selectOption("decision_tree");
-  const initialFit = page.waitForResponse((item) => item.url().endsWith("/api/projects/training/run") && item.request().method() === "POST");
+  const initialSessionId = await createProject(page, path, true);
+  const post = (route: string) => page.waitForResponse(item => item.url().endsWith(route) && item.request().method() === "POST");
+  const savedPost = async (response: ReturnType<Page["waitForResponse"]>) => {
+    const value = await response;
+    expect(value.status(), await value.text()).toBe(201);
+    return value.json();
+  };
+  await page.getByLabel(label("Training model", "Модель для обучения")).selectOption("decision_tree");
+  const initialFit = post("/api/projects/training/run");
   await page.locator('[data-ruflex-action="training.run"]').click();
-  expect((await initialFit).status()).toBe(201);
-  const practiceRun = await (await initialFit).json();
-  await page.getByRole("button", { name: "Перейти к анализу", exact: true }).click();
+  const practiceRun = await savedPost(initialFit);
+  await page.getByRole("button", { name: label("Open analysis", "Перейти к анализу"), exact: true }).click();
+  const practiceEvaluationResponse = post("/api/projects/analyses/evaluations");
   await page.locator('[data-ruflex-action="evaluation.save"]').click();
+  const practiceEvaluation = await savedPost(practiceEvaluationResponse);
+  const practiceThresholdResponse = post("/api/projects/analyses/thresholds");
   await page.locator('[data-ruflex-action="threshold.select"]').click();
+  const practiceThreshold = await savedPost(practiceThresholdResponse);
   await page.locator(".final-test-confirm input").check();
-  const practiceFinal = page.waitForResponse((item) => item.url().endsWith("/api/projects/analyses/final-test") && item.request().method() === "POST");
+  const practiceFinalResponse = post("/api/projects/analyses/final-test");
   await page.locator('[data-ruflex-action="final_test.execute"]').click();
-  expect((await practiceFinal).status()).toBe(201);
+  const practiceFinal = await savedPost(practiceFinalResponse);
+  expect(practiceEvaluation.run_id).toBe(practiceRun.run_id);
+  expect(practiceThreshold.run_id).toBe(practiceRun.run_id);
+  expect(practiceThreshold.evaluation_id).toBe(practiceEvaluation.evaluation_id);
+  expect(practiceFinal.run_id).toBe(practiceRun.run_id);
+  expect(practiceFinal.dataset_fingerprint).toBe(practiceRun.dataset_fingerprint);
+  expect(practiceFinal.evaluation_id).toBe(practiceEvaluation.evaluation_id);
+  expect(practiceFinal.threshold_id).toBe(practiceThreshold.threshold_id);
   const ownContract = await importUserCsv(page, "regression");
   expect(ownContract.dataset_fingerprint).not.toBe(practiceRun.dataset_fingerprint);
   await nav(page, "Обучение").click();
-  await page.getByLabel("Модель для обучения").selectOption("linear_regression");
-  await expect(page.getByText("Этот результат относится к предыдущему набору данных. Обучите модель на текущем наборе, чтобы продолжить.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Перейти к анализу", exact: true })).toBeDisabled();
-  const ownFit = page.waitForResponse((item) => item.url().endsWith("/api/projects/training/run") && item.request().method() === "POST");
+  await page.getByLabel(label("Training model", "Модель для обучения")).selectOption("linear_regression");
+  await expect(page.getByText(label("This saved result belongs to a previous dataset. Train a model on the current dataset to continue.", "Этот результат относится к предыдущему набору данных. Обучите модель на текущем наборе, чтобы продолжить."))).toBeVisible();
+  await expect(page.getByRole("button", { name: label("Open analysis", "Перейти к анализу"), exact: true })).toBeDisabled();
+  const ownFit = post("/api/projects/training/run");
   await page.locator('[data-ruflex-action="training.run"]').click();
-  expect((await ownFit).status()).toBe(201);
-  const ownRun = await (await ownFit).json();
+  const ownRun = await savedPost(ownFit);
   expect(ownRun.dataset_fingerprint).toBe(ownContract.dataset_fingerprint);
   expect(ownRun.task).toBe("regression");
   expect(ownRun.feature_columns).toEqual(ownContract.feature_columns);
   await expect(page.getByTestId("trained-model-name")).toBeVisible();
-  await expect(page.getByTestId("previous-analysis-history")).toBeVisible();
-  await expect(page.getByTestId("previous-analysis-history")).not.toHaveAttribute("open", "");
-  await expect(page.getByRole("button", { name: /Порог решения.*raw/ })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /Оценка на финальном тесте.*правило зафиксировано/ })).toHaveCount(0);
+  const history = page.getByTestId("previous-analysis-history");
+  const previousIds = [practiceEvaluation.evaluation_id, practiceThreshold.threshold_id, practiceFinal.final_test_id];
+  async function showHistory(checkCollapsed = false) {
+    const showTree = page.getByRole("button", { name: label("Show project explorer", "Показать дерево проекта"), exact: true });
+    if (await showTree.isVisible()) await showTree.click();
+    await expect(history).toBeVisible();
+    if (checkCollapsed) await expect(history).not.toHaveAttribute("open", "");
+    if (await history.getAttribute("open") === null) await history.locator("summary").click();
+    for (const id of previousIds) {
+      const record = history.locator(`[data-analysis-id="${id}"]`);
+      await expect(record).toBeVisible();
+      await expect(record).toHaveAttribute("data-run-id", practiceRun.run_id);
+      await expect(record).toHaveAttribute("data-model-kind", practiceRun.model_kind);
+      await expect(record).toHaveAttribute("data-dataset-fingerprint", practiceRun.dataset_fingerprint);
+      await expect(record).toContainText(practiceRun.run_id.slice(0, 8));
+      await expect(record).toContainText(practiceRun.dataset_fingerprint.slice(0, 12));
+    }
+    await expect(history.locator(`[data-run-id="${ownRun.run_id}"]`)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: ru ? /Порог решения.*raw/ : /Decision threshold.*raw/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: ru ? /Оценка на финальном тесте.*правило зафиксировано/ : /Final-test evaluation.*frozen policy/ })).toHaveCount(0);
+  }
+  await showHistory(true);
   await capture(page, testInfo, "practice-to-own-csv");
-  await page.getByRole("button", { name: "Перейти к анализу", exact: true }).click();
+  // The old final-test record must not become the active evaluation of the new dataset.
+  await page.getByRole("button", { name: label("Open analysis", "Перейти к анализу"), exact: true }).click();
+  const ownEvaluationResponse = post("/api/projects/analyses/evaluations");
   await page.locator('[data-ruflex-action="evaluation.save"]').click();
-  await expect(page.getByRole("heading", { name: "Финальный тест закрыт", exact: true })).toBeVisible();
+  const ownEvaluation = await savedPost(ownEvaluationResponse);
+  expect(ownEvaluation.run_id).toBe(ownRun.run_id);
+  expect(ownEvaluation.dataset_fingerprint).toBe(ownContract.dataset_fingerprint);
+  await expect(page.getByRole("heading", { name: label("Final test remains closed", "Финальный тест закрыт"), exact: true })).toBeVisible();
   await expect(page.locator('[data-ruflex-action="threshold.select"]')).toHaveCount(0);
+  await showHistory();
   await page.locator(".final-test-confirm input").check();
-  const ownFinal = page.waitForResponse((item) => item.url().endsWith("/api/projects/analyses/final-test") && item.request().method() === "POST");
+  const ownFinalResponse = post("/api/projects/analyses/final-test");
   await page.locator('[data-ruflex-action="final_test.execute"]').click();
-  expect((await ownFinal).status()).toBe(201);
-  expect((await (await ownFinal).json()).run_id).toBe(ownRun.run_id);
-  await page.getByRole("button", { name: "Закрыть", exact: true }).click();
-  await page.getByLabel("Папка проекта").fill(path);
-  const opened = page.waitForResponse((item) => item.url().endsWith("/api/projects/open") && item.request().method() === "POST");
-  await page.getByRole("button", { name: "Открыть проект", exact: true }).click();
-  const sessionId = (await (await opened).json()).session_id;
-  const dataset = await page.request.get(`http://127.0.0.1:8010/api/projects/${sessionId}/dataset`);
-  expect((await dataset.json()).contract).toEqual(ownContract);
-  const oldRun = await page.request.get(`http://127.0.0.1:8010/api/projects/${sessionId}/training/runs/${practiceRun.run_id}`);
-  expect(oldRun.status()).toBe(200);
-  expect((await oldRun.json()).model_artifact_sha256).toBe(practiceRun.model_artifact_sha256);
+  const ownFinal = await savedPost(ownFinalResponse);
+  expect(ownFinal.run_id).toBe(ownRun.run_id);
+  expect(ownFinal.evaluation_id).toBe(ownEvaluation.evaluation_id);
+  expect(ownFinal.dataset_fingerprint).toBe(ownContract.dataset_fingerprint);
+  expect(ownFinal.threshold_id).toBeNull();
+  // History survives replacement of every active analysis pointer.
+  // After the new final result, the current final-test button is expected, so
+  // restrict history assertions to exact old rows and their immutable identities.
+  async function checkPersistedHistory(sessionId: string) {
+    expect(await readSaved(page, sessionId, `analyses/evaluations/${practiceEvaluation.evaluation_id}`)).toEqual(practiceEvaluation);
+    expect(await readSaved(page, sessionId, `analyses/thresholds/${practiceThreshold.threshold_id}`)).toEqual(practiceThreshold);
+    expect(await readSaved(page, sessionId, `analyses/final-test/${practiceFinal.final_test_id}`)).toEqual(practiceFinal);
+    expect(await readSaved(page, sessionId, `analyses/evaluations/${ownEvaluation.evaluation_id}`)).toEqual(ownEvaluation);
+    expect(await readSaved(page, sessionId, `analyses/final-test/${ownFinal.final_test_id}`)).toEqual(ownFinal);
+    expect((await readSaved(page, sessionId, `training/runs/${practiceRun.run_id}`)).model_artifact_sha256).toBe(practiceRun.model_artifact_sha256);
+    expect((await readSaved(page, sessionId, `training/runs/${ownRun.run_id}`)).model_artifact_sha256).toBe(ownRun.model_artifact_sha256);
+    expect(await readSaved(page, sessionId, "analyses/final-test/latest")).toEqual(ownFinal);
+    const showTree = page.getByRole("button", { name: label("Show project explorer", "Показать дерево проекта"), exact: true });
+    if (await showTree.isVisible()) await showTree.click();
+    await expect(history).toBeVisible();
+    if (await history.getAttribute("open") === null) await history.locator("summary").click();
+    for (const id of previousIds) {
+      const row = history.locator(`[data-analysis-id="${id}"]`);
+      await expect(row).toBeVisible();
+      await expect(row).toHaveAttribute("data-run-id", practiceRun.run_id);
+      await expect(row).toHaveAttribute("data-model-kind", practiceRun.model_kind);
+      await expect(row).toHaveAttribute("data-dataset-fingerprint", practiceRun.dataset_fingerprint);
+    }
+    await expect(history.locator(`[data-analysis-id="${ownFinal.final_test_id}"]`)).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: label("Final-test evidence persisted separately", "Результат финального теста сохранён отдельно") })).toBeVisible();
+    await expect(page.locator(".final-test-gate .comparison-protocol-line").getByText(ownFinal.final_test_id.slice(0, 12), { exact: false })).toBeVisible();
+  }
+  await checkPersistedHistory(initialSessionId);
+  await page.getByRole("button", { name: label("Close", "Закрыть"), exact: true }).click();
+  await page.getByLabel(label("Project path", "Папка проекта")).fill(path);
+  const opened = post("/api/projects/open");
+  await page.getByRole("button", { name: label("Open project", "Открыть проект"), exact: true }).click();
+  const openedResponse = await opened;
+  expect(openedResponse.ok()).toBe(true);
+  const sessionId = (await openedResponse.json()).session_id;
+  expect((await readSaved(page, sessionId, "dataset")).contract).toEqual(ownContract);
   await nav(page, "Анализ").click();
-  await expect(page.getByRole("heading", { name: "Результат финального теста сохранён отдельно" })).toBeVisible();
+  await checkPersistedHistory(sessionId);
+  await capture(page, testInfo, "practice-history-after-reopen");
+  await testInfo.attach("persisted-analysis-history.json", { body: JSON.stringify({ practice: { run: practiceRun.run_id, dataset: practiceRun.dataset_fingerprint, model: practiceRun.model_kind, evaluation: practiceEvaluation.evaluation_id, threshold: practiceThreshold.threshold_id, final: practiceFinal.final_test_id }, own: { run: ownRun.run_id, dataset: ownRun.dataset_fingerprint, model: ownRun.model_kind, evaluation: ownEvaluation.evaluation_id, final: ownFinal.final_test_id }, reopen_verified: true, language: ru ? "ru" : "en" }, null, 2), contentType: "application/json" });
 });

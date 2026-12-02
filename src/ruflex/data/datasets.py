@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -140,7 +140,23 @@ class TabularDataset:
         numeric = self.frame.select_dtypes(include=[np.number]).columns.tolist()
         return tuple(column for column in numeric if column != target_column)
 
-    def split(self, config: DatasetConfig) -> DataSplit:
+    def split(self, config: DatasetConfig, *, materialize_test: bool = True) -> DataSplit:
+        if not materialize_test:
+            # A frozen SplitContract has already assigned every eligible row.
+            # Select TRAIN/VALIDATION before even converting or imputing TEST
+            # values. Keep TEST row identities for provenance, not its arrays.
+            roles = config.explicit_split_source_rows
+            if roles is None or set(roles) != {"train", "validation", "test"}:
+                raise ValueError("An explicit split is required for locked TEST materialization.")
+            sets = {role: set(rows) for role, rows in roles.items()}
+            if (any(len(sets[role]) != len(rows) for role, rows in roles.items())
+                or sets["train"] & sets["validation"] or sets["train"] & sets["test"]
+                or sets["validation"] & sets["test"] or not set.union(*sets.values()) <= set(self.frame.index)):
+                raise ValueError("Invalid frozen split membership.")
+            fit_rows = sorted(sets["train"] | sets["validation"])
+            fitted = TabularDataset.from_dataframe(self.frame.loc[fit_rows]).split(
+                replace(config, explicit_split_source_rows={"train": roles["train"], "validation": roles["validation"], "test": []}))
+            return replace(fitted, test_indices=np.asarray(sorted(sets["test"]), dtype=int))
         feature_columns = config.feature_columns or self.numeric_feature_columns(config.target_column)
         if not feature_columns:
             raise ValueError("No feature columns were found for the dataset.")

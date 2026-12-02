@@ -110,9 +110,9 @@ class ShallowFuzzyModelConfig:
 
 
 def _validate_rule_generation_mode(mode: str) -> None:
-    if mode not in {"enumerate", "prototype"}:
+    if mode not in {"enumerate", "prototype", "prototype_coverage"}:
         raise ValueError(
-            f"Unsupported rule_generation_mode={mode!r}. Expected 'enumerate' or 'prototype'."
+            f"Unsupported rule_generation_mode={mode!r}. Expected 'enumerate', 'prototype', or 'prototype_coverage'."
         )
 
 
@@ -188,6 +188,7 @@ def _build_rule_base_from_config(
         name_prefix=name_prefix,
         top_terms_per_variable=prototype_term_limit,
         variable_pool_size=prototype_variable_pool_size,
+        require_feature_coverage=rule_generation_mode == "prototype_coverage",
     )
 
 

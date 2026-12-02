@@ -12,19 +12,29 @@ import numpy as np
 import torch
 
 from ruflex.application.artifacts import ArtifactRef, ArtifactStore
-from ruflex.application.datasets import load_dataset_frame
 from ruflex.application.training import load_training_run
-from ruflex.core.enums import NormalizationMode
-from ruflex.data.datasets import DatasetConfig, NormalizationArtifact, TabularDataset
-from ruflex.domain.evidence import ExplanationCheck, ExplanationCheckItem, ExplanationContract, FeatureAttribution
+from ruflex.data.datasets import NormalizationArtifact
+from ruflex.domain.evidence import (ExplanationCheck, ExplanationCheckItem, ExplanationContract, FeatureAttribution,
+    FROZEN_BACKGROUND_METHODS, FROZEN_BACKGROUND_VERSION, explanation_reference_identity)
 from ruflex.models.flat_nf.model import FlatNeuroFuzzyModel
-from ruflex.models.specs import ShallowModelSpec
 from ruflex.plugins import PluginDescriptor, PluginRegistry
 from ruflex.runtime.registry import builtin_runtime_registry
 
 
 class EvidenceError(RuntimeError):
     pass
+
+
+class BackgroundProvenanceError(EvidenceError):
+    """Typed refusal when TRAIN membership or fitted transform cannot be proven."""
+
+    code = "XAI_BACKGROUND_PROVENANCE_UNAVAILABLE"
+
+
+class LegacyExplanationReplayError(EvidenceError):
+    """Read old explanations, but never claim that v2 replays a v1 computation."""
+
+    code = "EXPLAINER_REPLAY_VERSION_UNAVAILABLE"
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
@@ -86,6 +96,8 @@ def _normalized_vector(run, sample: dict[str, float]) -> np.ndarray:
 
 
 def _tree_leaf(tree: dict, vector: np.ndarray) -> int:
+    # Match sklearn input precision without reducing threshold precision.
+    vector = np.asarray(vector, dtype=np.float32)
     node = 0
     while int(tree["children_left"][node]) != -1:
         feature = int(tree["feature_index"][node])
@@ -121,15 +133,15 @@ def _adapter_predict_normalized(project_root: Path, run, values: np.ndarray):
 
 
 def _load_anfis_model(project_root: Path, run) -> FlatNeuroFuzzyModel:
-    spec = ShallowModelSpec.from_dict(run.model_spec)
-    model = FlatNeuroFuzzyModel(spec)
+    from ruflex.models.flat_nf.membership import load_product_flat_model, validate_run_membership
+    validate_run_membership(run)
     with ArtifactStore(project_root).open(ArtifactRef(sha256=run.model_artifact_sha256)) as handle:
         raw = handle.read()
     with tempfile.NamedTemporaryFile(prefix="ruflex-evidence-", suffix=".pt", delete=False) as temporary:
         temporary.write(raw)
         path = Path(temporary.name)
     try:
-        model.load_bundle(path)
+        model = load_product_flat_model(path, run.model_spec, preprocessing_identity=run.preprocessing_artifact_sha256, task=run.task, feature_names=run.feature_columns)
     finally:
         path.unlink(missing_ok=True)
     return model
@@ -142,22 +154,28 @@ def _differentiable_output(model: FlatNeuroFuzzyModel, run, inputs: torch.Tensor
     return torch.sigmoid(raw) if run.task == "binary_classification" else raw
 
 
-def _training_background_normalized(project_root: Path, run, *, maximum: int = 32) -> np.ndarray:
-    frame = load_dataset_frame(project_root)
-    split = TabularDataset.from_dataframe(frame).split(DatasetConfig(
-        target_column=run.target,
-        feature_columns=tuple(run.feature_columns),
-        validation_fraction=run.split.validation_fraction,
-        test_fraction=run.split.test_fraction,
-        normalization=NormalizationMode.STANDARD,
-        fill_missing="median",
-        random_state=run.split.split_seed if run.split.split_seed is not None else run.seed,
-    ))
-    values = np.asarray(split.train_features, dtype=np.float32)
-    if len(values) <= maximum:
-        return values
-    rng = np.random.default_rng(run.seed + 1907)
-    return values[np.sort(rng.choice(len(values), size=maximum, replace=False))]
+def _training_background_normalized(project_root: Path, run, *, maximum: int = 32, provenance: dict | None = None) -> np.ndarray:
+    from ruflex.application.model_runtime import frozen_training_background
+    from ruflex.runtime.errors import RuntimeIncompatibleError
+
+    try:
+        values, binding = frozen_training_background(project_root, run, maximum=maximum)
+    except RuntimeIncompatibleError as error:
+        raise BackgroundProvenanceError(f"{BackgroundProvenanceError.code}: {error}") from error
+    if provenance is not None:
+        provenance.update(binding)
+    return values
+
+
+def _background_parameters(provenance: dict) -> str:
+    # Keep generation_parameters backward-compatible with its scalar contract.
+    return json.dumps(provenance, sort_keys=True, separators=(",", ":"))
+
+
+def _background_feature_representation(provenance: dict) -> str:
+    if provenance["categorical_columns"]:
+        return "Raw numeric features and persisted ordinal codes for categorical features (before normalization)."
+    return "raw DatasetContract feature values"
 
 
 def predict_run_sample(project_root: Path, run_id: UUID, sample: dict[str, float]) -> float:
@@ -260,7 +278,9 @@ def _build_integrated_gradients_explanation(
     with torch.no_grad():
         prediction = float(_differentiable_output(model, run, x)[0].cpu())
         base_value = float(_differentiable_output(model, run, baseline)[0].cpu())
-    reconstructed = base_value + float(np.sum(attribution_values))
+    # Use the same scalar values and summation as the persisted contract
+    # integrity check, rather than reducing a float32 array in float32.
+    reconstructed = base_value + sum(float(value) for value in attribution_values)
     attributions = [
         FeatureAttribution(
             feature=feature,
@@ -304,12 +324,15 @@ def _build_gradient_shap_explanation(
     background_count: int = 24,
 ) -> ExplanationContract:
     run = load_training_run(project_root, run_id)
+    if run.run_id != run_id:
+        raise BackgroundProvenanceError(f"{BackgroundProvenanceError.code}: TrainingRun identity differs from the requested run.")
     if run.model_kind != "flat_neuro_fuzzy":
         raise EvidenceError("GradientSHAP requires gradient access; this Product V1 implementation supports ANFIS / Flat neuro-fuzzy runs.")
     _normalized_vector(run, sample)
-    model = _load_anfis_model(project_root, run)
     x_np = _normalized_vector(run, sample).astype(np.float32)
-    background = _training_background_normalized(project_root, run, maximum=max(8, min(background_count, 64)))
+    provenance: dict = {}
+    background = _training_background_normalized(project_root, run, maximum=max(8, min(background_count, 64)), provenance=provenance).astype(np.float32)
+    model = _load_anfis_model(project_root, run)
     if len(background) == 0:
         raise EvidenceError("GradientSHAP requires at least one train-partition background sample.")
     x = torch.as_tensor(x_np, dtype=torch.float32)
@@ -330,7 +353,9 @@ def _build_gradient_shap_explanation(
     with torch.no_grad():
         prediction = float(_differentiable_output(model, run, x)[0].cpu())
     reference = _reference_raw_values(run)
-    reconstructed = base_value + float(np.sum(attribution_values))
+    # Use the same scalar values and summation as the persisted contract
+    # integrity check, rather than reducing a float32 array in float32.
+    reconstructed = base_value + sum(float(value) for value in attribution_values)
     attributions = [
         FeatureAttribution(
             feature=feature,
@@ -346,7 +371,9 @@ def _build_gradient_shap_explanation(
         model_artifact_sha256=run.model_artifact_sha256,
         sample={name: float(sample[name]) for name in run.feature_columns},
         target=run.target,
-        generation_parameters={"background_count": background_count},
+        generation_parameters={"background_count": background_count, "background_provenance": _background_parameters(provenance)},
+        explainer_version=FROZEN_BACKGROUND_VERSION,
+        feature_representation=_background_feature_representation(provenance),
         family="gradient_shap",
         method="gradient_shap_train_background",
         prediction=prediction,
@@ -399,7 +426,7 @@ def _tree_shap_tree(tree: dict, *, task: str, scaling: float = 1.0, raw_tree_out
 
 
 def _gradient_boosting_raw_batch(payload: dict, values: np.ndarray) -> np.ndarray:
-    matrix = np.asarray(values, dtype=float)
+    matrix = np.asarray(values, dtype=np.float32)
     if matrix.ndim == 1:
         matrix = matrix.reshape(1, -1)
     initial = payload.get("initial_raw_prediction")
@@ -436,7 +463,9 @@ def _build_tree_shap_explanation(
     run = load_training_run(project_root, run_id)
     if run.model_kind not in {"decision_tree", "random_forest", "gradient_boosting"}:
         raise EvidenceError("TreeSHAP is available only for persisted tree-model artifacts.")
-    x = _normalized_vector(run, sample).astype(float)
+    # Quantize only the normalized input as sklearn does. Keep TreeSHAP
+    # double-precision thresholds, weights, leaf outputs and accumulation.
+    x = _normalized_vector(run, sample).astype(np.float32).astype(np.float64)
     if feature_perturbation != "tree_path_dependent":
         raise EvidenceError(
             "Declarative TreeSHAP supports only tree_path_dependent perturbation. "
@@ -586,8 +615,11 @@ def _build_permutation_shap_explanation(
     except ImportError as error:
         raise EvidenceError("SHAP is not installed. Install the RuFLEX project dependencies including shap>=0.50.") from error
     run = load_training_run(project_root, run_id)
+    if run.run_id != run_id:
+        raise BackgroundProvenanceError(f"{BackgroundProvenanceError.code}: TrainingRun identity differs from the requested run.")
     x = _normalized_vector(run, sample).astype(float)
-    background = _training_background_normalized(project_root, run, maximum=max(8, min(background_count, 64))).astype(float)
+    provenance: dict = {}
+    background = _training_background_normalized(project_root, run, maximum=max(8, min(background_count, 64)), provenance=provenance)
     if len(background) == 0:
         raise EvidenceError("SHAP requires a non-empty train-partition background.")
     predictor = lambda matrix: _predict_normalized_batch(project_root, run, np.asarray(matrix, dtype=float))
@@ -622,7 +654,9 @@ def _build_permutation_shap_explanation(
         model_artifact_sha256=run.model_artifact_sha256,
         sample={name: float(sample[name]) for name in run.feature_columns},
         target=run.target,
-        generation_parameters={"background_count": background_count, "max_evals": max_evals},
+        generation_parameters={"background_count": background_count, "max_evals": max_evals, "background_provenance": _background_parameters(provenance)},
+        explainer_version=FROZEN_BACKGROUND_VERSION,
+        feature_representation=_background_feature_representation(provenance),
         family="shap",
         method="permutation_shap_train_background",
         prediction=prediction,
@@ -665,10 +699,7 @@ def _persist_explanation(project_root: Path, explanation: ExplanationContract, *
             "explanation-sample",
             {"run_id": str(run.run_id), "sample": explanation.sample, "target": explanation.target},
         ),
-        "reference_identity": explanation.reference_identity or _stable_identity(
-            "explanation-reference",
-            {"run_id": str(run.run_id), "method": explanation.method, "reference_definition": explanation.reference_definition},
-        ),
+        "reference_identity": explanation.reference_identity or explanation_reference_identity(explanation),
         "explainer_key": explanation.explainer_key or (runtime.key if runtime else None),
         "explainer_version": explanation.explainer_version or (runtime.version if runtime else None),
         "explainer_provider": explanation.explainer_provider or (runtime.provider if runtime else None),
@@ -811,6 +842,11 @@ def check_explanation(
 def _native_check_explanation(project_root: Path, explanation_id: UUID, *, validator_key: str) -> ExplanationCheck:
     explanation = load_explanation(project_root, explanation_id)
     run = load_training_run(project_root, explanation.run_id)
+    if explanation.method in FROZEN_BACKGROUND_METHODS and explanation.explainer_version != FROZEN_BACKGROUND_VERSION:
+        raise LegacyExplanationReplayError(
+            f"{LegacyExplanationReplayError.code}: the historical SHAP explanation remains readable, "
+            "but its background cannot be certified by the corrected explainer; generate a new explanation explicitly."
+        )
     checks: list[ExplanationCheckItem] = []
     checks.append(ExplanationCheckItem(
         name="model_identity",
@@ -859,10 +895,7 @@ def _native_check_explanation(project_root: Path, explanation_id: UUID, *, valid
             else "Sample/target identity no longer matches the TrainingRun contract."
         ),
     ))
-    expected_reference = _stable_identity(
-        "explanation-reference",
-        {"run_id": str(run.run_id), "method": explanation.method, "reference_definition": explanation.reference_definition},
-    )
+    expected_reference = explanation_reference_identity(explanation)
     checks.append(ExplanationCheckItem(
         name="reference_identity",
         status="WARN" if explanation.reference_identity is None else ("PASS" if explanation.reference_identity == expected_reference else "FAIL"),
@@ -872,6 +905,9 @@ def _native_check_explanation(project_root: Path, explanation_id: UUID, *, valid
             else "Reference/background declaration changed after the explanation was persisted."
         ),
     ))
+    if explanation.method in FROZEN_BACKGROUND_METHODS:
+        if not isinstance(explanation.generation_parameters.get("background_provenance"), str) or not explanation.reference_identity:
+            raise BackgroundProvenanceError(f"{BackgroundProvenanceError.code}: persisted SHAP background provenance is missing.")
     # A contract whose run/model binding already failed must not attempt a
     # method-specific replay on an incompatible model.  Such a replay could
     # turn a correctly localized provenance failure into an implementation
@@ -908,10 +944,20 @@ def _native_check_explanation(project_root: Path, explanation_id: UUID, *, valid
             feature in replay_by_feature and math.isclose(item.attribution, replay_by_feature[feature], rel_tol=1e-8, abs_tol=1e-8)
             for feature, item in ((item.feature, item) for item in explanation.attributions)
         )
+        same_background = True
+        if explanation.method in FROZEN_BACKGROUND_METHODS:
+            same_background = (
+                replay.generation_parameters.get("background_provenance") == explanation.generation_parameters.get("background_provenance")
+                and replay.reference_definition == explanation.reference_definition
+                and replay.base_value is not None and explanation.base_value is not None
+                and math.isclose(replay.base_value, explanation.base_value, rel_tol=1e-8, abs_tol=1e-8)
+                and [a.feature for a in replay.attributions] == [a.feature for a in explanation.attributions]
+            )
+        replay_matches = same_prediction and same_attributions and same_background
         checks.append(ExplanationCheckItem(
             name="repeatability",
-            status="PASS" if same_prediction and same_attributions else "FAIL",
-            detail=f"Repeated deterministic {explanation.family} computation reproduces prediction and feature effects." if same_prediction and same_attributions else f"Repeated {explanation.family} computation did not reproduce the stored explanation.",
+            status="PASS" if replay_matches else "FAIL",
+            detail=f"Repeated deterministic {explanation.family} computation reproduces prediction and feature effects." if replay_matches else f"Repeated {explanation.family} computation did not reproduce the stored explanation or background provenance.",
         ))
     if explanation.completeness_error is None:
         checks.append(ExplanationCheckItem(
