@@ -22,12 +22,13 @@ jobs:
       NUMEXPR_NUM_THREADS: "1"
       STORYBOOK_DISABLE_TELEMETRY: "1"
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
-      QA_OUT: ${{ runner.temp }}/ruflex-qa
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Set up QA receipts directory
+        run: echo "QA_OUT=$RUNNER_TEMP/ruflex-qa" >> "$GITHUB_ENV"
       - name: Reconstruct and verify the exact integration Git bundle
         shell: bash
         env:
