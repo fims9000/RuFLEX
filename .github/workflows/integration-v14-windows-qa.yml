@@ -55,8 +55,17 @@ jobs:
           git("bundle","verify",str(bundle))
           git("fetch","--no-tags",str(bundle),"refs/heads/integration/local-v14-merge")
           assert git("rev-parse","FETCH_HEAD")=="f02025cda426daddefc26104f10168a72d3e83cf"
-          git("checkout","--detach","f02025cda426daddefc26104f10168a72d3e83cf")
-          assert git("rev-parse","HEAD^{tree}")=="1423b06610c3960d13d3e92b9d334ef72ddc10de"
+          fix=Path(os.environ["RUNNER_TEMP"])/"ruflex-fix.bundle"
+          sha="5cccc9e721fce297e4f2f7a083c29c0d5829e0cd"
+          raw=base64.b64decode(json.loads(subprocess.check_output(["gh","api","repos/fims9000/RuFLEX/git/blobs/"+sha]))["content"])
+          assert hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\x00"+raw).hexdigest()==sha
+          assert hashlib.sha256(raw).hexdigest()=="bf25ad334be7338ef8af54c515fdbd90088d035012dfd56f9c0aec8b2ce5d446"
+          fix.write_bytes(raw)
+          git("bundle","verify",str(fix))
+          git("fetch","--no-tags",str(fix),"refs/heads/integration/local-v14-merge")
+          assert git("rev-parse","FETCH_HEAD")=="aff4837a017bf80cacb309a4b71b8fc371fea3d1"
+          git("checkout","--detach","aff4837a017bf80cacb309a4b71b8fc371fea3d1")
+          assert git("rev-parse","HEAD^{tree}")=="e0f06d36c420d14855d6e157aef4b6494544a1e9"
           git("diff","--exit-code","77823d4e0c10162d3c186223bf25e914a27c42f5","HEAD","--","research","experiments","docs/article")
           (out/"source-identity.txt").write_text(git("rev-parse","HEAD","HEAD^{tree}"))
           PY
@@ -72,7 +81,7 @@ jobs:
       - name: Windows-specific backend regressions
         shell: pwsh
         run: |
-          .venv\Scripts\python.exe -m pytest -ra tests/test_windows_long_paths.py tests/test_final_restore_jobs.py tests/test_studio_launcher.py tests/test_studio_project_lifecycle.py tests/test_a01_text_portability.py --junitxml="$env:QA_OUT/windows-pytest.xml"
+          .venv\Scripts\python.exe -m pytest -ra tests/test_atomic_retry_contract.py tests/test_windows_long_paths.py tests/test_final_restore_jobs.py tests/test_studio_launcher.py tests/test_studio_project_lifecycle.py tests/test_a01_text_portability.py --junitxml="$env:QA_OUT/windows-pytest.xml"
           exit $LASTEXITCODE
       - name: Install Chromium
         if: success() || failure()
@@ -139,7 +148,7 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/ruflex-windows-qa/playwright-windows.json
         run: |
           set -o pipefail
-          npx playwright test e2e/windows-long-project.spec.ts e2e/native-edit-demo.spec.ts e2e/native-initialization-demo.spec.ts e2e/sigmoid-flat.spec.ts e2e/external-prediction.spec.ts --reporter=line,json --trace retain-on-failure --output="$QA_OUT/browser-results" 2>&1 | tee "$QA_OUT/playwright-windows.log"
+          npx playwright test e2e/windows-long-project.spec.ts e2e/native-edit-demo.spec.ts e2e/native-initialization-demo.spec.ts e2e/sigmoid-flat.spec.ts e2e/external-prediction.spec.ts e2e/fis-editor-control-layout.spec.ts e2e/native-parameter-preview.spec.ts e2e/root-continuation.spec.ts e2e/strict-expert-rules.spec.ts --reporter=line,json --trace retain-on-failure --output="$QA_OUT/browser-results" 2>&1 | tee "$QA_OUT/playwright-windows.log"
       - name: Preserve frozen scientific source
         if: always()
         run: git diff --exit-code -- research experiments docs/article frontend/package-lock.json
