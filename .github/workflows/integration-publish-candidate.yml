@@ -44,6 +44,8 @@ jobs:
           test "$(git rev-parse "$CANDIDATE^{tree}")" = "$EXPECTED_TREE"
           git merge-base --is-ancestor 77823d4e0c10162d3c186223bf25e914a27c42f5 "$CANDIDATE"
           git diff --exit-code 77823d4e0c10162d3c186223bf25e914a27c42f5 "$CANDIDATE" -- research experiments docs/article
+          # Use the candidate\x27s tracked attributes for its archived QA receipts.
+          git checkout --detach "$CANDIDATE"
           git diff --check 77823d4e0c10162d3c186223bf25e914a27c42f5 "$CANDIDATE"
           git config user.name "RuFLEX integration"
           git config user.email "github-actions[bot]@users.noreply.github.com"
