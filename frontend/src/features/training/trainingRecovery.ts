@@ -26,9 +26,10 @@ export function trainingRunMatchesRecovery(
   if (candidate.model_kind !== config.model_kind || candidate.adapter_key !== resolvedAdapterKey || candidate.seed !== (config.training_seed ?? config.seed) || candidate.training_seed !== (config.training_seed ?? config.seed) || candidate.split_seed !== requestedSplitSeed) return false;
   if (candidate.split.split_contract_id !== (config.split_contract_id ?? null) || candidate.split.validation_fraction !== config.validation_fraction || candidate.split.test_fraction !== config.test_fraction) return false;
   const declared = candidate.declared_training_config;
+  const normalizeMembership = (p: Record<string, unknown>) => candidate.model_kind === "flat_neuro_fuzzy" ? {membership_kind:"gaussian", ...p} : p;
   return declared?.schema_version === 1
     && declared.model_kind === candidate.model_kind
     && declared.adapter_key === candidate.adapter_key
     && declared.adapter_version === (candidate.adapter_version ?? null)
-    && canonicalJson(declared.parameters) === canonicalJson(config);
+    && canonicalJson(normalizeMembership(declared.parameters)) === canonicalJson(normalizeMembership(config));
 }

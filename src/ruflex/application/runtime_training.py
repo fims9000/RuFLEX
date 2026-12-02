@@ -37,6 +37,14 @@ def train_with_adapter(
     """Execute one trusted adapter while retaining the core data firewall."""
     _ensure_validation_policy_selection_open(project_root)
     adapter = registry.resolve_model_adapter(adapter_key, version=adapter_version)
+    from ruflex.models.flat_nf.membership import validate_membership_kind
+    membership_kind = (parameters or {}).get("membership_kind", "gaussian")
+    if adapter_key == "native_flat_neuro_fuzzy":
+        validate_membership_kind(membership_kind)
+    if membership_kind == "sigmoid" and declared_training_config is not None and declared_training_config.get("parameters", {}).get("membership_kind") != "sigmoid":
+        raise RuntimeIncompatibleError("Declared Flat NF membership selection does not match the fit request.")
+    if membership_kind == "sigmoid" and (model_kind != "flat_neuro_fuzzy" or adapter_key != "native_flat_neuro_fuzzy"):
+        raise RuntimeIncompatibleError("Sigmoid membership requires the native Flat NF adapter.")
     contract = load_dataset_contract(project_root)
     if not adapter.descriptor.supports_model_kind_task(model_kind, contract.task):
         raise RuntimeIncompatibleError(f"Adapter {adapter_key!r} cannot train model kind {model_kind!r} for task {contract.task!r}.")
@@ -57,7 +65,9 @@ def train_with_adapter(
         validation_fraction=validation_fraction, test_fraction=test_fraction,
         normalization=normalization_mode, fill_missing="median", random_state=resolved_split,
         explicit_split_source_rows=(None if split_contract is None else split_contract.role_source_rows),
-    ))
+    ), materialize_test=split_contract is None)
+    if model_kind == "deep_fuzzy_feature_learning" and split.categorical_feature_columns:
+        raise RuntimeIncompatibleError("Deep v1 supports numeric features only; categorical encodings are not exposed as fuzzy concepts.")
     if split.validation_features.shape[0] == 0:
         raise RuntimeIncompatibleError("The resolved validation split is empty.")
     if contract.task == "binary_classification":
@@ -71,9 +81,9 @@ def train_with_adapter(
                 f"({len(train_labels)} row(s)). Training requires examples of both 0 and 1. "
                 "Use a larger dataset or review the declared split; the split was not changed automatically."
             )
-    preprocessing_sha = _persist_preprocessing_artifact(project_root, contract, split)
+    preprocessing_sha = _persist_preprocessing_artifact(project_root, contract, split, bind_implicit_validation=split_contract is None)
     transform_pipeline = create_transform_pipeline_contract(project_root, contract=contract, split=split, preprocessing_artifact_sha256=preprocessing_sha, split_contract_id=(None if split_contract is None else str(split_contract.split_id)))
-    leakage_audit = run_leakage_audit(project_root, split_contract_id=(None if split_contract is None else str(split_contract.split_id)), transform_pipeline_id=str(transform_pipeline.pipeline_id), rigor_profile=str((parameters or {}).get("rigor_profile", "CONFIRMATORY")).upper())
+    leakage_audit = run_leakage_audit(project_root, split_contract_id=(None if split_contract is None else str(split_contract.split_id)), transform_pipeline_id=str(transform_pipeline.pipeline_id), rigor_profile=str((parameters or {}).get("rigor_profile", "CONFIRMATORY")).upper(), locked_test=split_contract is not None)
     if leakage_audit.status == "FAIL":
         raise RuntimeIncompatibleError("Data-leakage audit failed; training is blocked until declared provenance is corrected.")
     request = FitRequest(
@@ -117,6 +127,8 @@ def train_with_adapter(
     }
     trajectory = [EpochPoint.model_validate(item) for item in result.trajectory]
     identity = adapter.descriptor.identity
+    if membership_kind == "sigmoid" and declared_training_config is None:
+        declared_training_config = {"schema_version": 1, "model_kind": model_kind, "adapter_key": identity.key, "adapter_version": identity.version, "parameters": dict(parameters or {})}
     run = TrainingRun(
         schema_version=3, model_kind=model_kind, task=contract.task, target=contract.target,
         dataset_fingerprint=contract.dataset_fingerprint, dataset_artifact_sha256=contract.source_artifact_sha256,

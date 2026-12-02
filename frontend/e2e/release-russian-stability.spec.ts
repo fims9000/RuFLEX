@@ -1,3 +1,4 @@
+import { setPanel } from "./helpers/workspacePanels";
 import { expect, test } from "@playwright/test";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -20,7 +21,8 @@ test("Russian stability route freezes native evidence and reopens without duplic
   await page.getByLabel("Seed эксперимента").fill("11,13,17");
   await page.getByLabel("Что меняется между запусками").selectOption("TRAINING_VARIABILITY");
   await page.locator('[data-ruflex-action="study.start"]').click();
-  await expect(page.getByRole("heading", { name: "Насколько согласованы решения моделей" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "Устойчивость моделей" })).toBeVisible({ timeout: 30_000 });
+  await setPanel(page, "explorer");
   const historyRuns = page.locator("details.object-tree-children");
   await expect(historyRuns).not.toHaveAttribute("open", "");
   await historyRuns.locator("summary").click();

@@ -20,7 +20,6 @@ from sklearn.neural_network import MLPClassifier, MLPRegressor
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 from ruflex.core.enums import TaskType
 from ruflex.models.flat_nf.model import FlatNeuroFuzzyModel
-from ruflex.models.specs import ShallowModelSpec
 from ruflex.training.config import FineTuningOptions, ModelTrainingConfig, RefinementOptions, StagewiseOptions
 
 from ruflex.application.model_catalog import ModelCapabilities, get_model_capability_contract
@@ -29,6 +28,7 @@ from ruflex.runtime.errors import RuntimeExecutionError, RuntimeIncompatibleErro
 
 
 _NATIVE_CAPABILITIES: dict[str, dict[str, bool]] = {
+    "native_deep_fuzzy_feature_learning": asdict(ModelCapabilities(fit=True, predict=True, structural_trace=True, rule_access=True)),
     "native_flat_neuro_fuzzy": asdict(ModelCapabilities(
         fit=True, predict=True, predict_proba=True, gradient_access=True, differentiable=True,
         calibration=True, occlusion=True, shap=True, integrated_gradients=True, gradient_shap=True,
@@ -68,12 +68,18 @@ class _BuiltinAdapter:
         task = request.task
         parameters = request.validated_parameters
         seed = request.training_seed
+        if key == "native_deep_fuzzy_feature_learning":
+            from ruflex.runtime.deep_nf import fit_deep
+            return fit_deep(request)
         if key == "native_flat_neuro_fuzzy":
             from ruflex.application.training import _build_flat_spec, _seed_everything
+            from ruflex.models.flat_nf.membership import validate_membership_kind, sigmoid_snapshot, sigmoid_product_fields
+
+            membership_kind = validate_membership_kind(parameters.get("membership_kind", "gaussian"))
 
             _seed_everything(seed)
             max_rules = int(parameters.get("max_rules", 8))
-            spec = _build_flat_spec(pd.DataFrame(X_train, columns=request.feature_names), list(request.feature_names), max_rules=max_rules)
+            spec = _build_flat_spec(pd.DataFrame(X_train, columns=request.feature_names), list(request.feature_names), max_rules=max_rules, rule_generation_mode=str(parameters.get("rule_generation_mode", "prototype")), membership_kind=membership_kind)
             model = FlatNeuroFuzzyModel(spec)
             config = ModelTrainingConfig(
                 task_type=TaskType(request.task), use_bootstrap_initialization=True, use_stagewise_pretraining=False,
@@ -85,17 +91,28 @@ class _BuiltinAdapter:
             # constructs only train/validation partitions and no test data.
             from types import SimpleNamespace
             adapter_split = SimpleNamespace(train_features=X_train, train_targets=y_train, validation_features=X_validation, validation_targets=np.asarray(request.y_validation, dtype=float))
-            summary = model.fit(adapter_split, config)
+            diagnostics = {}
+            def observe(phase, fitted, train_inputs):
+                diagnostics[phase] = sigmoid_snapshot(fitted, train_inputs)
+            summary = model.fit(adapter_split, config, observer=observe) if membership_kind == "sigmoid" else model.fit(adapter_split, config)
+            spec_payload = spec.to_dict()
+            summary_payload = summary.to_dict()
+            metadata = {"producer": "ruflex.runtime", "model_kind": "flat_neuro_fuzzy", "task": request.task, "feature_columns": list(request.feature_names), "training_seed": seed, "split_seed": request.split_seed}
+            if membership_kind == "sigmoid":
+                binding = {"split_identity": request.split_identity, "split_seed": request.split_seed, "training_seed": seed, "preprocessing_identity": request.preprocessing_identity}
+                spec_payload.update(sigmoid_product_fields(model, fit_binding=binding))
+                summary_payload["sigmoid_diagnostics"] = diagnostics
+                metadata.update(membership_kind=membership_kind, fit_binding=binding)
             raw = np.asarray(model.predict(X_validation), dtype=float).reshape(-1)
             with tempfile.NamedTemporaryFile(prefix="ruflex-runtime-flat-", suffix=".pt", delete=False) as handle:
                 temporary = Path(handle.name)
             try:
-                model.save_bundle(temporary, metadata={"producer": "ruflex.runtime", "model_kind": "flat_neuro_fuzzy", "task": request.task, "feature_columns": list(request.feature_names), "training_seed": seed, "split_seed": request.split_seed})
+                model.save_bundle(temporary, metadata=metadata)
                 artifact_bytes = temporary.read_bytes()
             finally:
                 temporary.unlink(missing_ok=True)
             history = [{"epoch": point.epoch, "train_loss": point.train_loss, "validation_loss": point.validation_loss, "train_metrics": point.train_metrics, "validation_metrics": point.validation_metrics} for point in summary.history]
-            return FitResult(model_payload=None, serialized_artifact=artifact_bytes, artifact_media_type="application/x-pytorch-model", model_spec=spec.to_dict(), training_summary=summary.to_dict(), trajectory=history, validation_raw_predictions=raw.tolist(), validation_raw_probabilities=(1 / (1 + np.exp(-np.clip(raw, -60, 60)))).tolist() if request.task == "binary_classification" else None)
+            return FitResult(model_payload=None, serialized_artifact=artifact_bytes, artifact_media_type="application/x-pytorch-model", model_spec=spec_payload, training_summary=summary_payload, trajectory=history, validation_raw_predictions=raw.tolist(), validation_raw_probabilities=(1 / (1 + np.exp(-np.clip(raw, -60, 60)))).tolist() if request.task == "binary_classification" else None)
         if key == "native_linear":
             expected_kind = "logistic_regression" if task == "binary_classification" else "linear_regression"
             if request.model_kind is not None and request.model_kind != expected_kind:
@@ -181,14 +198,16 @@ class _BuiltinAdapter:
         raise RuntimeExecutionError(key)
 
     def predict(self, request: PredictionRequest) -> PredictionResult:
+        if self.descriptor.identity.key == "native_deep_fuzzy_feature_learning":
+            from ruflex.runtime.deep_nf import predict_deep
+            return predict_deep(request)
         if self.descriptor.identity.key == "native_flat_neuro_fuzzy":
-            spec = ShallowModelSpec.from_dict(request.model_spec)
-            model = FlatNeuroFuzzyModel(spec)
+            from ruflex.models.flat_nf.membership import load_product_flat_model
             with tempfile.NamedTemporaryFile(prefix="ruflex-runtime-load-", suffix=".pt", delete=False) as handle:
                 handle.write(request.artifact)
                 temporary = Path(handle.name)
             try:
-                model.load_bundle(temporary)
+                model = load_product_flat_model(temporary, request.model_spec, preprocessing_identity=request.preprocessing_identity, task=request.task, feature_names=request.feature_names)
             finally:
                 temporary.unlink(missing_ok=True)
             raw = np.asarray(model.predict(np.asarray(request.features, dtype=float)), dtype=float).reshape(-1)
@@ -201,6 +220,8 @@ class _BuiltinAdapter:
         if values.ndim == 1:
             values = values.reshape(1, -1)
         kind = self.descriptor.identity.key
+        if kind in {"native_decision_tree", "native_random_forest", "native_gradient_boosting"}:
+            values = np.asarray(values, dtype=np.float32)
         if kind == "native_linear":
             raw = values @ np.asarray(payload["coefficients"], dtype=float) + float(payload["intercept"])
         elif kind == "native_mlp":
@@ -267,6 +288,10 @@ def _tree_artifact(estimator: Any, *, request: FitRequest, model_kind: str) -> d
 
 
 def _tree_prediction(tree: dict[str, Any], row: np.ndarray, *, task: str) -> float:
+    # sklearn tree inference casts preprocessed X to float32, but thresholds
+    # and leaf values are double precision. Python float avoids NumPy scalar
+    # promotion rounding the double threshold back to float32.
+    row = np.asarray(row, dtype=np.float32)
     node = 0
     while int(tree["children_left"][node]) != -1:
         feature = int(tree["feature_index"][node])
@@ -315,6 +340,7 @@ def _descriptor(key: str, *, kinds: tuple[str, ...]) -> ModelAdapterDescriptor:
 
 def builtin_model_adapters() -> tuple[_BuiltinAdapter, ...]:
     return (
+        _BuiltinAdapter(_descriptor("native_deep_fuzzy_feature_learning", kinds=("deep_fuzzy_feature_learning",))),
         _BuiltinAdapter(_descriptor("native_flat_neuro_fuzzy", kinds=("flat_neuro_fuzzy",))),
         _BuiltinAdapter(_descriptor("native_linear", kinds=("logistic_regression", "linear_regression"))),
         _BuiltinAdapter(_descriptor("native_decision_tree", kinds=("decision_tree",))),

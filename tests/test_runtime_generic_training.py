@@ -258,6 +258,7 @@ def test_external_runtime_governed_golden_route_reopens_and_exports_portable_evi
     monkeypatch.setattr("ruflex.application.evidence.builtin_runtime_registry", lambda: registry)
     monkeypatch.setattr("ruflex.runtime.builtin_runtime_registry", lambda: registry)
     monkeypatch.setattr("ruflex.application.capabilities.builtin_runtime_registry", lambda: registry)
+    monkeypatch.setattr("ruflex.application.project_integrity.builtin_runtime_registry", lambda: registry)
     from ruflex.application.evidence import create_runtime_explanation, load_explanation
     from ruflex.application.training import TrainingError, create_validation_evaluation, evaluate_final_test, select_validation_threshold
 

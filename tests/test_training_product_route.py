@@ -1289,6 +1289,22 @@ def test_exact_tree_path_replays_frozen_normalization_and_reopens(tmp_path: Path
         assert trace.class_probabilities["1"] == pytest.approx(predict_run_sample(root, run_id, sample))
         reopened = training_application.load_tree_path(root, trace.evidence_id)
         assert reopened.model_dump() == trace.model_dump()
+    # Loading the trace alone does not exercise the independent integrity replay.
+    report = inspect_project_integrity(root)
+    assert report.status == "PASS", report.model_dump_json()
+
+    # A real trace must be accepted, but a changed normalized coordinate must not.
+    evidence_path = root / "evidence" / "tree-paths" / f"{trace.evidence_id}.json"
+    original = evidence_path.read_bytes()
+    tampered = json.loads(original)
+    assert tampered["steps"]
+    tampered["steps"][0]["value"] += 1.0
+    try:
+        evidence_path.write_text(json.dumps(tampered), encoding="utf-8")
+        assert any(issue.code == "TREE_PATH_PROVENANCE_MISMATCH" for issue in inspect_project_integrity(root).issues)
+    finally:
+        evidence_path.write_bytes(original)
+    assert inspect_project_integrity(root).status == "PASS"
 
 
 def test_exact_tree_path_uses_frozen_ordinal_model_coordinates(tmp_path: Path) -> None:

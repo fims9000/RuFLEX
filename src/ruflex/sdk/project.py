@@ -140,6 +140,20 @@ class Project:
         feature_columns = self.dataset_config.feature_columns or self.dataset.numeric_feature_columns(
             self.dataset_config.target_column
         )
+        if MembershipKind(membership_kind) is MembershipKind.SIGMOID:
+            from ruflex.models.flat_nf.membership import sigmoid_input_variable, sigmoid_concept_variable
+            if self.model_kind not in (None, "flat_neuro_fuzzy"):
+                raise ValueError("Sigmoid membership is supported only by Flat NF.")
+            if normalization is not None and normalization != self.dataset_config.normalization:
+                raise ValueError("Sigmoid inference must use the dataset TRAIN normalization.")
+            split = self.dataset.split(self.dataset_config)
+            variables = tuple(sigmoid_input_variable(name, split.train_features[:, i], term_count=term_count, normalization=self.dataset_config.normalization)
+                              for i, name in enumerate(split.feature_columns))
+            self.set_variables(variables)
+            if self.model_kind == "flat_neuro_fuzzy":
+                self.model_spec = replace(self.model_spec, decision_layer=replace(self.model_spec.decision_layer, variables=tuple(
+                    sigmoid_concept_variable(v.name) for v in self.model_spec.decision_layer.variables)))
+            return self
         variables = []
         for column in feature_columns:
             series = self.dataset.frame[column].dropna().astype(float)
@@ -165,6 +179,9 @@ class Project:
             updated_spec = self._with_updated_input_variables(self.variables)
             self._validate_all_rule_bases(updated_spec)
             self.model_spec = updated_spec
+            if self.model_kind == "flat_neuro_fuzzy" and any(v.membership.kind is MembershipKind.SIGMOID for v in self.model_spec.decision_layer.variables):
+                self.model_spec = replace(self.model_spec, decision_layer=replace(self.model_spec.decision_layer, variables=tuple(
+                    self._make_concept_variable(v.name) for v in self.model_spec.decision_layer.variables)))
         self._invalidate_runtime_state()
         return self
 
@@ -1035,7 +1052,9 @@ class Project:
             max_rules=max_rules,
             rule_generation_mode=rule_generation_mode,
         )
-        decision_variables = tuple(self._make_concept_variable(name) for name in concept_names)
+        from ruflex.models.flat_nf.membership import sigmoid_concept_variable
+        sigmoid = any(v.membership.kind is MembershipKind.SIGMOID for v in self.variables)
+        decision_variables = tuple(sigmoid_concept_variable(name) if sigmoid else self._make_concept_variable(name) for name in concept_names)
         decision_rule_arity = min(max_rule_arity, len(decision_variables))
         decision_layer = DecisionLayerSpec(
             name="flat_decision",
@@ -1069,6 +1088,8 @@ class Project:
         decision_input_mode: str = "final_only",
     ) -> "Project":
         self._require_variables()
+        if any(v.membership.kind is MembershipKind.SIGMOID for v in self.variables):
+            raise ValueError("Sigmoid membership is supported only by Flat NF.")
         if block_size <= 0:
             raise ValueError("block_size must be positive.")
         resolved_block_stride = block_size if block_stride is None else int(block_stride)
@@ -1431,6 +1452,16 @@ class Project:
 
         effective_training = training_config or ModelTrainingConfig(task_type=TaskType(self.task_type))
         split = self.dataset.split(self.dataset_config)
+        sigmoid = self.model_kind == "flat_neuro_fuzzy" and any(v.membership.kind is MembershipKind.SIGMOID for v in self.model_spec.feature_block.variables)
+        if sigmoid:
+            from ruflex.models.flat_nf.membership import sigmoid_input_variable
+            if tuple(split.feature_columns) != tuple(v.name for v in self.model_spec.feature_block.variables):
+                raise ValueError("Sigmoid SDK feature order differs from transformed TRAIN.")
+            for i, v in enumerate(self.model_spec.feature_block.variables):
+                if v.membership.kind is MembershipKind.SIGMOID:
+                    expected = sigmoid_input_variable(v.name, split.train_features[:, i], term_count=len(v.term_names), normalization=self.dataset_config.normalization)
+                    if v.membership.to_dict() != expected.membership.to_dict():
+                        raise ValueError("Sigmoid SDK initialization does not match transformed TRAIN; infer variables again before training.")
         model = self._make_model()
         summary = model.fit(split, effective_training)
         self.model = model
@@ -1438,7 +1469,9 @@ class Project:
         self.training_summary = summary
         self.preprocessing = split.normalization
         self.last_split = split
-        self.test_metrics = self._compute_metrics(split.test_targets, model.predict(split.test_features))
+        # The new Sigmoid route leaves TEST untouched until explicit evaluation.
+        # Preserve historical SDK behavior for all existing membership types.
+        self.test_metrics = None if sigmoid else self._compute_metrics(split.test_targets, model.predict(split.test_features))
         self._append_experiment_record(summary)
         return summary
 
@@ -1733,6 +1766,8 @@ class Project:
         high: float,
         term_count: int,
     ):
+        if kind is MembershipKind.SIGMOID:
+            raise ValueError("Sigmoid requires transformed TRAIN initialization; SDK inference is not supported yet.")
         if np.isclose(low, high):
             high = low + 1.0
         centers = np.linspace(low, high, term_count)

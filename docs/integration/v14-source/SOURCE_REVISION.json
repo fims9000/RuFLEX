@@ -1,0 +1,44 @@
+{
+  "stage": "V14-FINAL-POLISH",
+  "version": "V1.4 Beta Candidate",
+  "status": "TARGETED_WINDOWS_CHECK_PENDING_FIXED_LOCK",
+  "source_sha": "8b0b1f93ac3e4db7a1cf48ad894c128133b04b33",
+  "parent_sha": "61615bd7ae8d506679902bd9a819a9720e03cda9",
+  "git_tree": "b5d5aafadee1dff0be6aeaef9464bb28eab10ae9",
+  "source_sha_scope": "Reconstructed local Git commit from the verified runtime snapshot; not an upstream commit. Original full Git history was not transferred.",
+  "baseline_source_sha": "d8dc537165bb47f5aa29f047e1f864a327f6bab1",
+  "baseline_runtime_sha256": "ae5017aff5219812dc680c7d943e629ea2651e5a26154a5b04b81e223c0defe2",
+  "local_reconstructed_baseline_sha": "b7c0b6a8f48a6a5cf55b4f4c4272de8543407ce6",
+  "original_sha": "2333ca7b9961efccd8ca4db87db9ffa553a4285a",
+  "archived_development_sha": "c592ce066100aa4aff796ba51810dc9168288335",
+  "tracked_file_count": 384,
+  "original_science": {
+    "exact": 8,
+    "missing_not_transferred": 1984,
+    "total": 1992
+  },
+  "source_scope": "All available delivered runtime source, not the full upstream repository. Git archive excludes local build caches. SOURCE_REVISION and MANIFEST regenerated at packaging.",
+  "qualification": {
+    "prior_polish_source_sha": "61615bd7ae8d506679902bd9a819a9720e03cda9",
+    "prior_full_sha": "0bbe65e75793de2b37ea2126461dbae67cd30046",
+    "runner_contracts": "31_PASS_LINUX",
+    "security_resolution": "WINDOWS_RECEIPT_LOCK_VALIDATED_AND_PINNED",
+    "security": "PENDING_FRESH_NPM_AUDIT_AND_BUILD",
+    "windows": "TARGETED_NOT_RUN",
+    "visual": "PENDING_OWNER_REVIEW; strict historic snapshots retained",
+    "product_source": "NO_CHANGE_FROM_61615bd"
+  },
+  "dependency_lock_changed": true,
+  "package_metadata_versions": "Internal Python/npm versions retained; displayed and delivery version is V1.4 Beta Candidate. No package-lock changes without verified install.",
+  "owner_ui_revision": "Mint Studio / Ribbon unchanged animation; compact Data continuation and light text contrast corrected.",
+  "resolved_lock_sha256": "83a0dd37eefb30667ff4477a8d27064b6326cf01c179b7d9a206f425ce2b0010",
+  "build_id": "8b0b1f9-83a0dd37eefb",
+  "linux_delivery": {
+    "delivery_id": "8b0b1f9-83a0dd37eefb-linux-x64",
+    "basis": "Exact Windows receipt runtime ZIP; application source and dependency lock unchanged",
+    "status": "LINUX_LAUNCH_CHECKPOINT; real API PASS, real frontend install/build NOT_RUN",
+    "platform": "Linux x86_64",
+    "windows_qualification": "12 targeted scenarios PASS; npm audit 0; not a Linux qualification",
+    "source_revision_note": "Original source_sha remains the base commit; Linux packaging files added/changed without upstream commit."
+  }
+}

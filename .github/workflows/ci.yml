@@ -71,7 +71,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: git diff --check HEAD^ HEAD
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - name: Check event diff for whitespace errors
+        env:
+          RUFLEX_PUSH_BEFORE: ${{ github.event.before }}
+          RUFLEX_PUSH_AFTER: ${{ github.event.after }}
+          RUFLEX_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          RUFLEX_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python scripts/ci_diff_check.py
 
   playwright-full:
     runs-on: ubuntu-latest

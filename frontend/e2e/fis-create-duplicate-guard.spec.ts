@@ -1,3 +1,4 @@
+import { setPanel } from "./helpers/workspacePanels";
 import { expect, test } from "@playwright/test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +25,7 @@ test("default FIS creation disables duplicate requests while the model is being 
   await page.getByRole("navigation", { name: "Workbench navigation" }).getByTitle("DATA").click();
   await page.getByRole("button", { name: "Inspect dataset", exact: true }).click();
   await page.getByRole("button", { name: "Confirm dataset contract", exact: true }).click();
+  await setPanel(page, "explorer");
   await page.getByRole("button", { name: /New FIS from dataset/ }).click();
 
   const createButton = page.getByRole("button", { name: "Create FIS from dataset", exact: true });

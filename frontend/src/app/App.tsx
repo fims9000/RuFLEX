@@ -1,5 +1,9 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { AppShell } from "../shell/AppShell";
+import { WorkbenchMark } from "../components/WorkbenchMark";
+import { RibbonArtwork } from "../components/RibbonArtwork";
+import { WorkspaceSectionNav } from "../components/WorkspaceSectionNav";
+import { ModelCatalog } from "../features/modelbuild/ModelCatalog";
 import {
   Button,
   EmptyState,
@@ -53,18 +57,30 @@ import {
   studioApi,
 } from "../api";
 import { StudioTheme } from "../design/tokens";
-import { ui, uiLanguage } from "../design/language";
+import { ui, uiLanguage, uiStatus } from "../design/language";
+import { TrainDatasetStatistics } from "../features/data/TrainDatasetStatistics";
 import { DatasetLibrary } from "../features/data/DatasetLibrary";
+import { DatasetPreviewPlot } from "../features/data/DatasetPreviewPlot";
 import { learningDatasetForHash } from "../features/data/learningDatasets";
 import { BuildWorkspace } from "../features/modelbuild/BuildWorkspace";
 import { EvidenceWorkspace } from "../features/evidence/EvidenceWorkspace";
+import { ResearchStudio } from "../features/training/ResearchStudio";
 import { ExperimentWorkspace } from "../features/training/ExperimentWorkspace";
 import { EvaluationWorkspace } from "../features/training/EvaluationWorkspace";
+import { ExternalPredictionWorkspace } from "../features/training/ExternalPredictionWorkspace";
 import { ProjectExplorer } from "../explorer/ProjectExplorer";
 
 type Panels = "explorer" | "inspector" | "bottom";
-const WORKBENCH_TITLES_RU: Record<string, string> = { PROJECT: "Проект", DATA: "Данные", MODELS: "Модели", STUDIES: "Обучение", ANALYSES: "Анализ", EVIDENCE: "Доказательства" };
-const WORKBENCH_TITLES_EN: Record<string, string> = { PROJECT: "Project", DATA: "Data", MODELS: "Models", STUDIES: "Training", ANALYSES: "Analysis", EVIDENCE: "Evidence" };
+const WORKBENCH_TITLES_RU: Record<string, string> = { PROJECT: "Проект", DATA: "Данные", MODELS: "Модели", STUDIES: "Обучение", ANALYSES: "Анализ", EVIDENCE: "Доказательства", HISTORY: "История" };
+const WORKBENCH_TITLES_EN: Record<string, string> = { PROJECT: "Project", DATA: "Data", MODELS: "Models", STUDIES: "Training", ANALYSES: "Analysis", EVIDENCE: "Evidence", HISTORY: "History" };
+const WORKBENCH_DESCRIPTIONS: Record<string, [string, string]> = {
+  DATA: ["Source, schema and confirmed roles", "Источник, схема и роли столбцов"],
+  MODELS: ["Model catalog and FIS editor", "Каталог моделей и редактор FIS"],
+  STUDIES: ["Training settings and saved runs", "Параметры обучения и сохранённые запуски"],
+  ANALYSES: ["Validation, final test and external inference", "Валидация, финальный тест и внешний прогноз"],
+  EVIDENCE: ["Exact traces, explanations and verification", "Трассы, объяснения и проверка результатов"],
+  HISTORY: ["Saved objects and their relationships", "Сохранённые объекты и связи"],
+};
 const MAX_DATASET_UPLOAD_BYTES = 5_000_000;
 const SYNTHETIC_PRACTICE_CSV = [
   "entity_id,temperature,torque,target",
@@ -130,9 +146,10 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
   const [projectLifecycleOperation, setProjectLifecycleOperation] = useState<"create" | "open" | "recent" | null>(null);
   const [projectWriteOperation, setProjectWriteOperation] = useState<"save" | "description" | null>(null);
   const [active, setActive] = useState("PROJECT");
+  const [researchOpen, setResearchOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<Panels, boolean>>({
-    explorer: window.innerWidth <= 720,
-    inspector: window.innerWidth <= 1100,
+    explorer: true,
+    inspector: true,
     bottom: true,
   });
   const [artifacts, setArtifacts] = useState<ArtifactRecord[]>([]);
@@ -272,6 +289,7 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
   const [selectedExpertCorrectionId, setSelectedExpertCorrectionId] = useState<string | null>(null);
   const datasetFileInputRef = useRef<HTMLInputElement>(null);
   const datasetFileSelectionId = useRef(0);
+  const queuedDatasetInspectionRef = useRef<{ file: File; selectionId: number; sessionId: string } | null>(null);
   const projectSessionRef = useRef<string | null>(null);
   const projectLifecycleRequestRef = useRef(0);
   const projectLifecycleInFlightRef = useRef(false);
@@ -1249,6 +1267,7 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
         if (!commit(setDataGovernanceObject, null)) return;
       }
       if (!isCurrent()) return;
+      if (node.target === "STUDIES") setResearchOpen(false);
       setActive(node.target);
       setStatus(ui(`Opened lineage object: ${node.label}`, "Сохранённый объект открыт"));
     } catch (reason) {
@@ -1318,6 +1337,7 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
         setTask("binary_classification");
         setIdColumns("entity_id");
         setExcludedColumns("");
+        setResearchOpen(false);
         setActive("STUDIES");
         rememberRecentProject(result);
         setStatus(ui("Practice project ready; choose a model", "Учебный проект готов — выберите модель"));
@@ -1393,6 +1413,7 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
     if (projectLifecycleInFlightRef.current || projectWriteInFlightRef.current || generalizationMutationInFlightRef.current || datasetMutationInFlightRef.current) return;
     const requestId = ++projectLifecycleRequestRef.current;
     datasetFileSelectionId.current += 1;
+    queuedDatasetInspectionRef.current = null;
     csvInspectionRequestRef.current += 1;
     datasetMutationRequestRef.current += 1;
     generalizationMutationRequestRef.current += 1;
@@ -1406,6 +1427,7 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
     }
     if (requestId !== projectLifecycleRequestRef.current) return;
     setProject(null);
+    if (active === "HISTORY") setActive("PROJECT");
     setDatasetState(null);
     setPendingDatasetFile(null);
     setPendingDatasetProfile(null);
@@ -1466,19 +1488,20 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
     csvDraftRevisionRef.current += 1;
     if (pendingDatasetFile) {
       datasetFileSelectionId.current += 1;
+      queuedDatasetInspectionRef.current = null;
       setPendingDatasetFile(null);
       setPendingDatasetProfile(null);
       setInspectingDatasetFile(false);
       setTarget("");
       setIdColumns("");
       setExcludedColumns("");
-      setStatus("CSV changed; file selection cleared. Inspect the CSV before confirming");
+      setStatus(ui("CSV changed; file selection cleared. Inspect the CSV before confirming", "CSV изменён. Проверьте данные перед сохранением."));
     }
     setCsvText(value);
     if (profile) {
       setProfile(null);
       setError(null);
-      setStatus("CSV changed; inspect again before confirming");
+      setStatus(ui("CSV changed; inspect again before confirming", "CSV изменён. Повторите проверку."));
     }
   }
   function columnRole(name: string): "target" | "id" | "excluded" | "feature" {
@@ -1510,7 +1533,7 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
     setConfirmingCsvDataset(true);
     setDatasetStateStatus("loading");
     setError(null);
-    setStatus("Saving dataset contract");
+    setStatus(ui("Saving dataset contract", "Сохранение данных…"));
     let confirmationResponseReceived = false;
     let sourceArtifactSha256: string | null = null;
     const requestedIdColumns = idColumns.split(",").map((column) => column.trim()).filter(Boolean);
@@ -1550,7 +1573,7 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
       setDatasetStateStatus("available");
       csvSavedRevisionRef.current = csvDraftRevisionRef.current;
       await refreshArtifactInventory(sessionId);
-      setStatus("Dataset bytes, profile, contract and audit saved");
+      setStatus(ui("Dataset bytes, profile, contract and audit saved", "Набор данных сохранён"));
       return true;
     } catch (reason) {
       if (!isCurrent()) return;
@@ -1615,43 +1638,73 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
       if (isCurrent()) setConfirmingCsvDataset(false);
     }
   }
-  async function selectDatasetFile(event: ChangeEvent<HTMLInputElement>) {
+  function selectDatasetFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = "";
+    if (!project || project.read_only || datasetMutationInFlightRef.current) return;
     const selectionId = ++datasetFileSelectionId.current;
+    queuedDatasetInspectionRef.current = null;
+    setInspectingDatasetFile(false);
     if (file && file.size > MAX_DATASET_UPLOAD_BYTES) {
       setPendingDatasetFile(null);
       setPendingDatasetProfile(null);
       setError("Dataset file exceeds the 5 MB import limit. Choose a smaller CSV or XLSX file.");
-      setStatus("Oversized file was not read or uploaded");
+      setStatus(ui("Oversized file was not read or uploaded", "Файл слишком большой; импорт не выполнен."));
       return;
     }
     setPendingDatasetFile(file ?? null);
     setPendingDatasetProfile(null);
-    setInspectingDatasetFile(false);
     setError(null);
-    if (!project || !file || (datasetStateStatus !== "none" && datasetStateStatus !== "available")) return;
+    if (!file) return;
+    csvInspectionRequestRef.current += 1;
+    const selection = { file, selectionId, sessionId: project.session_id };
+    if (datasetStateStatus !== "none" && datasetStateStatus !== "available") {
+      // Keep only the latest selection until persisted dataset state is verified.
+      // A failed hydration must remain fail-closed until the user retries it.
+      queuedDatasetInspectionRef.current = selection;
+      setStatus(ui(`Selected ${file.name}; waiting for the dataset check`, `Файл ${file.name} ожидает проверки состояния данных`));
+      return;
+    }
+    void inspectSelectedDatasetFile(selection);
+  }
+  useEffect(() => {
+    const selection = queuedDatasetInspectionRef.current;
+    if (!selection) return;
+    if (selection.selectionId !== datasetFileSelectionId.current || selection.sessionId !== projectSessionRef.current) {
+      queuedDatasetInspectionRef.current = null;
+      return;
+    }
+    if (!project || selection.sessionId !== project.session_id || project.read_only || selection.file !== pendingDatasetFile) return;
+    if (datasetStateStatus !== "none" && datasetStateStatus !== "available") return;
+    queuedDatasetInspectionRef.current = null;
+    void inspectSelectedDatasetFile(selection);
+  }, [project?.session_id, datasetStateStatus, pendingDatasetFile]);
+
+  async function inspectSelectedDatasetFile({ file, selectionId, sessionId }: { file: File; selectionId: number; sessionId: string }) {
+    const isCurrent = () => selectionId === datasetFileSelectionId.current && projectSessionRef.current === sessionId;
+    if (!isCurrent()) return;
     csvInspectionRequestRef.current += 1;
     setProfile(null);
     setTarget("");
     setIdColumns("");
     setExcludedColumns("");
     setInspectingDatasetFile(true);
-    setStatus(`Inspecting ${file.name} without saving it`);
+    setStatus(ui(`Inspecting ${file.name} without saving it`, `Чтение файла ${file.name}…`));
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
+      if (!isCurrent()) return;
       let binary = "";
       for (const byte of bytes) binary += String.fromCharCode(byte);
-      const inspected = await studioApi.inspectDatasetFile(project.session_id, file.name, btoa(binary));
-      if (selectionId !== datasetFileSelectionId.current) return;
+      const inspected = await studioApi.inspectDatasetFile(sessionId, file.name, btoa(binary));
+      if (!isCurrent()) return;
       setPendingDatasetProfile(inspected.profile);
-      setStatus(`${file.name} inspected; choose a target and confirm to save`);
+      setStatus(ui(`${file.name} inspected; choose a target and confirm to save`, `Файл ${file.name} прочитан. Выберите цель и импортируйте.`));
     } catch (reason) {
-      if (selectionId !== datasetFileSelectionId.current) return;
+      if (!isCurrent()) return;
       setError(reason instanceof Error ? reason.message : "Dataset file inspection failed");
-      setStatus(`${file.name} could not be inspected`);
+      setStatus(ui(`${file.name} could not be inspected`, `Не удалось прочитать ${file.name}`));
     } finally {
-      if (selectionId === datasetFileSelectionId.current) setInspectingDatasetFile(false);
+      if (isCurrent()) setInspectingDatasetFile(false);
     }
   }
   async function importDatasetFile() {
@@ -1666,7 +1719,7 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
     setImportingDatasetFile(true);
     setDatasetStateStatus("loading");
     setError(null);
-    setStatus(`Importing ${file.name}`);
+    setStatus(ui(`Importing ${file.name}`, `Импорт ${file.name}…`));
     let importResponseReceived = false;
     let sourceArtifactSha256: string | null = null;
     const requestedIdColumns = idColumns.split(",").map((column) => column.trim()).filter(Boolean);
@@ -1711,7 +1764,7 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
       setDatasetStateStatus("available");
       setProfile(persisted.profile);
       await refreshArtifactInventory(sessionId);
-      setStatus(`${file.name} saved as a verified dataset artifact`);
+      setStatus(ui(`${file.name} saved as a verified dataset artifact`, `Файл ${file.name} сохранён`));
       csvSavedRevisionRef.current = csvDraftRevisionRef.current;
       setPendingDatasetFile(null);
       setPendingDatasetProfile(null);
@@ -1783,7 +1836,7 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
     }
   }
   async function continueFromData() {
-    if (!project || datasetMutationInFlightRef.current) return;
+    if (!project || project.read_only || backendStatus !== "available" || datasetMutationInFlightRef.current) return;
     const sessionId = project.session_id;
     const list = (value: string) => value.split(",").map((name) => name.trim()).filter(Boolean);
     const current = datasetState?.contract;
@@ -1803,7 +1856,7 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
     }
     if (projectSessionRef.current !== sessionId) return;
     if (unchanged || await (pendingDatasetFile ? importDatasetFile() : confirmCsv())) {
-      if (projectSessionRef.current === sessionId) setActive("STUDIES");
+      if (projectSessionRef.current === sessionId) { setResearchOpen(false); setActive("STUDIES"); }
     }
   }
 
@@ -1834,7 +1887,7 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
       setGeneralizationHydrationStatus("available");
       setGeneralizationHydrationError(null);
       setScopeClassification(null);
-      setStatus("Generalization contract declared");
+      setStatus(ui("Generalization contract declared", "Область применения сохранена"));
     } catch (reason) {
       if (!isCurrent()) return;
       setError(
@@ -1861,7 +1914,7 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
       setGeneralization(frozen);
       setGeneralizationHydrationStatus("available");
       setGeneralizationHydrationError(null);
-      setStatus("Generalization contract frozen");
+      setStatus(ui("Generalization contract frozen", "Область применения зафиксирована"));
     } catch (reason) {
       if (!isCurrent()) return;
       setError(
@@ -1903,6 +1956,8 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
   }
   const inspector = project ? (
     <>
+      <strong className="inspector-project-name">{project.name}</strong>
+      <details className="project-technical-details" open={uiLanguage === "en"}><summary>{ui("Project identity", "Сведения о проекте")}</summary>
       <dl className="properties-list">
         <dt>{ui("Project ID", "ID проекта")}</dt>
         <dd>ID: {project.project_id}</dd>
@@ -1910,7 +1965,7 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
         <dd>v{project.schema_version}</dd>
         <dt>{ui("Location", "Папка")}</dt>
         <dd className="mono">{project.root}</dd>
-      </dl>
+      </dl></details>
       <label className="field-label">
         {ui("Description", "Описание")}
         <TextInput
@@ -1931,12 +1986,12 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
         {projectWriteOperation === "description" ? ui("Updating description…", "Сохранение описания…") : ui("Update description", "Сохранить описание")}
       </Button>
       <p className="property-description">
-        {ui("Description:", "Описание:")} {project.description ?? ui("None", "Нет")}
+        {ui("Description:", "Сохранено:")} {project.description ?? ui("None", "Нет")}
       </p>
       <details className="artifact-details" data-testid="technical-project-files" open={uiLanguage === "en"}>
         <summary>{ui("Artifacts", "Служебные файлы проекта")}{artifactsHydrationStatus === "loaded" ? ` · ${artifacts.length}` : ""}</summary>
         {artifactsHydrationStatus === "loading" && <span role="status">{ui("Loading project artifacts…", "Загрузка файлов…")}</span>}
-        {artifactsHydrationStatus === "error" && <div className="error" role="alert" data-testid="artifact-hydration-error"><span>Project artifacts could not be verified. {artifactsHydrationError}</span><Button view="outlined" size="s" onClick={() => setArtifactsHydrationReload((current) => current + 1)}>Retry artifact list</Button></div>}
+        {artifactsHydrationStatus === "error" && <div className="error" role="alert" data-testid="artifact-hydration-error"><span>{ui("Project artifacts could not be verified. ", "Не удалось проверить файлы проекта. ")}{artifactsHydrationError}</span><Button view="outlined" size="s" onClick={() => setArtifactsHydrationReload((current) => current + 1)}>{ui("Retry artifact list", "Повторить загрузку файлов")}</Button></div>}
         {artifactsHydrationStatus === "loaded" && artifacts.length ? (
           <ul className="artifact-inventory" data-testid="artifact-inventory">
             {artifacts.map((artifact) => (
@@ -1986,6 +2041,11 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
       calibrationTransform={calibrationTransform}
       decisionThreshold={decisionThreshold}
       finalTestEvaluation={finalTestEvaluation}
+      lineage={overviewContextSessionId === project?.session_id ? lineage : null}
+      lineageStatus={overviewContextSessionId === project?.session_id ? lineageStatus : "loading"}
+      lineageError={lineageError}
+      onRetryLineage={() => setLineageReload((current) => current + 1)}
+      trainingRuns={trainingRuns}
       sliceAnalysis={sliceAnalysis}
       generalization={generalization}
       treeEvidence={treeEvidence}
@@ -2001,16 +2061,39 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
       expertCorrection={expertCorrection}
       artifacts={artifacts}
       selected={active}
-      onSelect={setActive}
+      onSelect={(section) => { if (section === "STUDIES") setResearchOpen(false); setActive(section); }}
     />
   );
   const datasetStateResolved = datasetStateStatus === "none" || datasetStateStatus === "available";
+  const dataNextBlock = !project ? ui("Open a project", "Откройте проект")
+    : project.read_only ? ui("Read-only project", "Проект открыт только для чтения")
+    : backendStatus !== "available" ? ui("Backend unavailable", "Сервер недоступен")
+    : !datasetStateResolved ? ui("Verify the saved dataset first", "Дождитесь проверки сохранённых данных")
+    : importingDatasetFile || confirmingCsvDataset || inspectingDatasetFile ? ui("Preparing data…", "Подготовка данных…")
+    : !target.trim() ? ui("Choose the target column", "Укажите целевой столбец")
+    : !(pendingDatasetFile ? pendingDatasetProfile : profile) ? ui("Inspect the source first", "Дождитесь проверки источника")
+    : null;
+  const dataNextFooter = project && active === "DATA" ? (
+    <div className="data-next-step" data-testid="data-next-step">
+      <div className="data-next-state" id="data-next-reason" role="status">
+        <strong>{dataNextBlock ?? ui("Next step", "Следующий шаг")}</strong>
+        <small>{dataNextBlock ? ui("Review the data and project status above.", "Проверьте данные и состояние проекта.") : ui("Data changes are saved before continuing. Training stays manual.", "Данные сохраняются перед переходом. Обучение — по вашей команде.")}</small>
+      </div>
+      <Button view="action" data-ruflex-action="dataset.continue" aria-describedby="data-next-reason" disabled={dataNextBlock !== null} onClick={continueFromData}>
+        {importingDatasetFile || confirmingCsvDataset ? ui("Preparing data…", "Подготовка данных…") : ui("Next: choose a model", "Далее: выбрать модель")}
+      </Button>
+    </div>
+  ) : null;
   return (
     <AppShell
       theme={theme}
       setTheme={setTheme}
       active={active}
-      setActive={setActive}
+      setActive={(section) => { if (section === "STUDIES") setResearchOpen(false); setActive(section); }}
+      researchActive={active === "STUDIES" && researchOpen}
+      onOpenResearch={() => { setResearchOpen(true); setActive("STUDIES"); }}
+      onOpenHistory={() => { setResearchOpen(false); setActive("HISTORY"); }}
+      workspaceFooter={dataNextFooter}
       explorer={explorer}
       explorerCollapsed={collapsed.explorer}
       toggleExplorer={() => toggle("explorer")}
@@ -2030,15 +2113,11 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
       inspector={inspector}
     >
       {(!project || active !== "PROJECT") && <div className="workspace-header">
-        <div>
-          <h1>{project ? ui(WORKBENCH_TITLES_EN[active] ?? active, WORKBENCH_TITLES_RU[active] ?? active) : ui("Create or open a RuFLEX project", "Создайте или откройте проект")}</h1>
-          {project && datasetStateStatus === "available" && (datasetState?.contract.source_artifact_sha256 === SYNTHETIC_PRACTICE_SHA256 || learningDatasetForHash(datasetState?.contract.source_artifact_sha256)) && (
-            <p className="practice-context" data-testid="synthetic-practice-context">{ui("Synthetic practice data · results are not benchmark or research evidence.", learningDatasetForHash(datasetState?.contract.source_artifact_sha256) ? "Синтетический учебный набор · не реальные измерения и не исследовательские результаты." : "Учебные данные · результаты не являются исследовательским доказательством.")}</p>
-          )}
-        </div>
+        <div><h1>{project ? active === "STUDIES" && researchOpen ? ui("Research", "Исследования") : ui(WORKBENCH_TITLES_EN[active] ?? active, WORKBENCH_TITLES_RU[active] ?? active) : ui("Create or open a RuFLEX project", "Проекты")}</h1>{project && (active === "STUDIES" && researchOpen ? <p>{ui("Comparative experiments on a shared split", "Сравнительные эксперименты на общем разбиении")}</p> : WORKBENCH_DESCRIPTIONS[active] && <p>{ui(...WORKBENCH_DESCRIPTIONS[active])}</p>)}</div>
       </div>}
       {!project ? (
         <section className="project-start">
+          <section className="mint-hero mint-landing-hero"><div><span className="eyebrow">RuFLEX Studio · Mint</span><h2>{ui("From data to explainable models", "От данных к объяснимым моделям")}</h2><p>{ui("Create a project or return to your saved work.", "Создайте проект или вернитесь к сохранённой работе.")}</p></div><RibbonArtwork/></section>
           <form onSubmit={(event) => submit(event, "create")}>
             <label className="field-label">
               {ui("Project path", "Папка проекта")}
@@ -2046,9 +2125,13 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
                 aria-label={ui("Project path", "Папка проекта")}
                 value={path}
                 onUpdate={(value) => { setPath(value); setProjectFormError(null); }}
-                placeholder="/path/to/Pump-01"
+                placeholder={ui("/path/to/Pump-01", "C:\\RuFLEX_Projects\\Demo01")}
               />
             </label>
+            <div className="project-action-grid">
+              <section className="project-intent create-intent">
+                <div className="intent-art"><WorkbenchMark kind={newProjectTemplate === "practice" ? "data" : "project"}/></div>
+                <div className="intent-fields">
             <label className="field-label">
               {ui("Project name", "Название проекта")}
               <TextInput
@@ -2058,6 +2141,7 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
                 placeholder="Pump-01"
               />
             </label>
+            <div className="project-template-choice"><div>
             <label className="field-label">
               {ui("New project type", "Тип нового проекта")}
               <select aria-label={ui("New project type", "Тип нового проекта")} value={newProjectTemplate} onChange={(event) => setNewProjectTemplate(event.target.value as "empty" | "practice")} disabled={projectLifecycleOperation !== null}>
@@ -2065,7 +2149,16 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
                 <option value="practice">{ui("Practice project · saved 80-row dataset", "Учебный проект · сохранённые данные (80 строк)")}</option>
               </select>
             </label>
-            {newProjectTemplate === "practice" && <p className="property-description">{ui("Creates a synthetic binary table and opens model selection. Training and final test remain manual; practice results are not research evidence.", "Создаст учебную таблицу и откроет выбор моделей. Обучение и финальный тест запускаются отдельно; это не исследовательские результаты.")}</p>}
+            {newProjectTemplate === "practice" && <p className="property-description">{ui("80 synthetic rows. Training and final test remain manual.", "80 синтетических строк. Обучение и финальный тест запускаются отдельно.")}</p>}
+            </div></div>
+                </div>
+                <button className="project-action primary" type="submit" data-ruflex-action="project.create" aria-label={ui("Create project", "Создать проект")} disabled={backendStatus !== "available" || projectLifecycleOperation !== null}>
+                  <strong>{projectLifecycleOperation === "create" ? ui("Creating project…", "Создание…") : ui("Create project", "Создать проект")}</strong><span aria-hidden="true">↗</span>
+                </button>
+              </section>
+              <section className="project-intent open-intent">
+                <div className="intent-art"><WorkbenchMark kind="open"/></div>
+                <div className="intent-fields">
             <label className="check-label">
               <input
                 aria-label={ui("Read-only", "Только чтение")}
@@ -2075,21 +2168,11 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
               />{" "}
               {ui("Open read-only", "Открыть только для чтения")}
             </label>
-            <div className="form-actions">
-              <Button view="action" type="submit" data-ruflex-action="project.create" disabled={backendStatus !== "available" || projectLifecycleOperation !== null}>
-                {projectLifecycleOperation === "create" ? ui("Creating project…", "Создание…") : ui("Create project", "Создать проект")}
-              </Button>
-              <Button
-                view="outlined"
-                type="button"
-                data-ruflex-action="project.open"
-                disabled={backendStatus !== "available" || projectLifecycleOperation !== null}
-                onClick={(event) =>
-                  submit(event as unknown as FormEvent, "open")
-                }
-              >
-                {projectLifecycleOperation === "open" ? ui("Opening project…", "Открытие…") : ui("Open project", "Открыть проект")}
-              </Button>
+                </div>
+                <button className="project-action" type="button" data-ruflex-action="project.open" aria-label={ui("Open project", "Открыть проект")} disabled={backendStatus !== "available" || projectLifecycleOperation !== null} onClick={(event) => submit(event as unknown as FormEvent, "open")}>
+                  <strong>{projectLifecycleOperation === "open" ? ui("Opening project…", "Открытие…") : ui("Open project", "Открыть проект")}</strong><span aria-hidden="true">↗</span>
+                </button>
+              </section>
             </div>
           </form>
           {projectFormError && <div className="error" role="alert" data-testid="project-form-error">{projectFormError}</div>}
@@ -2097,12 +2180,12 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
             <div className="recent-projects-heading"><strong>{ui("Recent projects", "Недавние проекты")}</strong><Button view="outlined" size="s" type="button" onClick={forgetRecentProjects}>{ui("Forget history", "Очистить историю")}</Button></div>
             <div className="recent-project-list">{recentProjects.map((recent) => <div key={recent.path} className="recent-project-row">
               <button type="button" className="recent-project-item" onClick={() => void openRecentProject(recent)} disabled={backendStatus !== "available" || projectLifecycleOperation !== null}>
-                <span>{recent.name}</span><small>{recent.path}</small>
+                <span>{recent.name}</span><small title={recent.path}>{recent.path}</small>
               </button>
               <Button view="outlined" size="s" type="button" aria-label={ui(`Forget ${recent.name}`, `Убрать ${recent.name} из истории`)} onClick={() => forgetRecentProject(recent.path)}>{ui("Forget", "Убрать")}</Button>
             </div>)}</div>
             {recentProjectError && <p className="error" role="alert">{recentProjectError}</p>}
-            <p className="property-description">{ui("Stored only in this browser on this device. Opening uses the current read-only setting.", "История хранится только в этом браузере.")}</p>
+            <p className="property-description">{ui("Stored only in this browser on this device. Opening uses the current read-only setting.", "История хранится в браузере. При открытии применяется выбранный режим чтения.")}</p>
           </section>}
           {backendStatus === "unavailable" && <div className="error" role="alert" data-testid="backend-unavailable">
             <strong>{ui("The RuFLEX backend is unavailable.", "Сервер RuFLEX недоступен.")}</strong>
@@ -2118,33 +2201,87 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
         </section>
       ) : active === "DATA" ? (
         <section className="feature-workspace data-workspace">
-          {project.read_only && <div className="info-message" role="status">Read-only project: saved data and evidence can be inspected, but dataset imports and contract changes are disabled. Close and reopen the project writable to make changes.</div>}
-          {datasetStateStatus === "loading" && <div role="status">Checking for a persisted DatasetContract before enabling import or confirmation…</div>}
-          {datasetStateStatus === "error" && <div className="error" role="alert"><strong>Could not verify persisted dataset state.</strong><p>{datasetStateError ?? "No empty-dataset state is inferred from this failure."}</p><Button view="outlined" onClick={() => setDatasetStateReload((current) => current + 1)}>Retry dataset check</Button></div>}
-          {dataGovernanceObject && <section className="data-governance-inspector" aria-label="Selected data provenance object">
-            <div className="evidence-check-header"><div><span className="eyebrow">OPENED FROM PROJECT LINEAGE</span><h3>{dataGovernanceObject.kind === "split_contract" ? "Frozen split membership" : dataGovernanceObject.kind === "transform_pipeline" ? "Train-only transform pipeline" : "Data leakage audit"}</h3></div>
+          <WorkspaceSectionNav items={[{ id: "mint-data-source", label: ui("Source", "Источник") }, { id: "mint-data-schema", label: ui("Schema", "Схема") }, ...(!!dataset && datasetStateResolved ? [{ id: "mint-data-statistics", label: ui("Statistics · TRAIN", "Статистика · TRAIN") }] : []), ...(!!dataset ? [{ id: "mint-data-scope", label: ui("Scope", "Область применения") }] : [])]}/>
+          {datasetStateStatus === "available" && datasetState && <div className="mint-metric-strip" aria-label={ui("Confirmed dataset summary", "Сводка сохранённых данных")}>
+            <div><span>{ui("Rows", "Строк в наборе")}</span><strong>{datasetState.profile.row_count}</strong></div>
+            <div><span>{ui("Model features", "Признаков модели")}</span><strong>{datasetState.contract.feature_columns.length}</strong></div>
+            <div><span>{ui("Target column", "Целевой столбец")}</span><strong className="mint-metric-text">{datasetState.contract.target}</strong></div>
+          </div>}
+          {project.read_only && <div className="info-message" role="status">{ui("Read-only project: saved data and evidence can be inspected, but dataset imports and contract changes are disabled. Close and reopen the project writable to make changes.", "Режим чтения: импорт и изменение данных недоступны. Для правок откройте проект с разрешением на запись.")}</div>}
+          {datasetStateStatus === "loading" && <div role="status">{ui("Checking for a persisted DatasetContract before enabling import or confirmation…", "Проверка сохранённого набора данных…")}</div>}
+          {datasetStateStatus === "error" && <div className="error" role="alert"><strong>{ui("Could not verify persisted dataset state.", "Не удалось проверить сохранённые данные.")}</strong><p>{datasetStateError ?? "No empty-dataset state is inferred from this failure."}</p><Button view="outlined" onClick={() => setDatasetStateReload((current) => current + 1)}>{ui("Retry dataset check", "Повторить проверку данных")}</Button></div>}
+          {dataGovernanceObject && <section className="data-governance-inspector" aria-label={ui("Selected data provenance object", "Выбранный объект происхождения данных")}>
+            <div className="evidence-check-header"><div><span className="eyebrow">{ui("OPENED FROM PROJECT LINEAGE", "Из истории проекта")}</span><h3>{dataGovernanceObject.kind === "split_contract" ? "Frozen split membership" : dataGovernanceObject.kind === "transform_pipeline" ? "Train-only transform pipeline" : "Data leakage audit"}</h3></div>
               {dataGovernanceObject.kind === "leakage_audit" && <StatusBadge tone={dataGovernanceObject.value.status === "FAIL" ? "danger" : dataGovernanceObject.value.status === "WARN" ? "warning" : "success"}>{dataGovernanceObject.value.status}</StatusBadge>}
-              {dataGovernanceObject.kind !== "leakage_audit" && <StatusBadge tone="success">FROZEN</StatusBadge>}
+              {dataGovernanceObject.kind !== "leakage_audit" && <StatusBadge tone="success">{ui("FROZEN", "Зафиксировано")}</StatusBadge>}
             </div>
             {dataGovernanceObject.kind === "split_contract" && <>
-              <p>{dataGovernanceObject.value.family} split · seed {dataGovernanceObject.value.split_seed} · validation {Math.round(dataGovernanceObject.value.validation_fraction * 100)}% · test {Math.round(dataGovernanceObject.value.test_fraction * 100)}%</p>
-              <div className="data-role-counts">{(["train", "validation", "test"] as const).map((role) => <div key={role}><span>{role === "test" ? "Locked test" : role}</span><strong>{dataGovernanceObject.value.role_source_rows[role].length} rows</strong><code>{dataGovernanceObject.value.role_identity_hashes[role].slice(0, 16)}…</code></div>)}</div>
+              <p>{dataGovernanceObject.value.family}{ui(" split · seed ", " Разбиение · зерно ")}{dataGovernanceObject.value.split_seed}{ui(" · validation ", " · валидация ")}{Math.round(dataGovernanceObject.value.validation_fraction * 100)}{ui("% · test ", "% · тест ")}{Math.round(dataGovernanceObject.value.test_fraction * 100)}%</p>
+              <div className="data-role-counts">{(["train", "validation", "test"] as const).map((role) => <div key={role}><span>{role === "test" ? "Locked test" : role}</span><strong>{dataGovernanceObject.value.role_source_rows[role].length}{ui(" rows", " Строк")}</strong><code>{dataGovernanceObject.value.role_identity_hashes[role].slice(0, 16)}…</code></div>)}</div>
               <p className="scientific-note">{dataGovernanceObject.value.scientific_note}</p>
             </>}
             {dataGovernanceObject.kind === "transform_pipeline" && <>
-              <p>Fit role: <strong>{dataGovernanceObject.value.fit_role}</strong> · {dataGovernanceObject.value.feature_order.length} ordered features</p>
-              <ol className="data-governance-steps">{dataGovernanceObject.value.steps.map((step, index) => <li key={`${step.step_type}-${index}`}><strong>{step.step_type}</strong> · fit on {step.fit_role} · {step.input_columns.join(", ")} → {step.output_columns.join(", ")}</li>)}</ol>
-              <p>Preprocessing artifact SHA-256: <code>{dataGovernanceObject.value.preprocessing_artifact_sha256}</code></p>
+              <p>{ui("Fit role: ", "Подгонка на выборке: ")}<strong>{dataGovernanceObject.value.fit_role}</strong> · {dataGovernanceObject.value.feature_order.length}{ui(" ordered features", " Признаков по порядку")}</p>
+              <ol className="data-governance-steps">{dataGovernanceObject.value.steps.map((step, index) => <li key={`${step.step_type}-${index}`}><strong>{step.step_type}</strong>{ui(" · fit on ", " · подгонка на ")}{step.fit_role} · {step.input_columns.join(", ")} → {step.output_columns.join(", ")}</li>)}</ol>
+              <p>{ui("Preprocessing artifact SHA-256: ", "SHA-256 файла предобработки: ")}<code>{dataGovernanceObject.value.preprocessing_artifact_sha256}</code></p>
               <p className="scientific-note">{dataGovernanceObject.value.scientific_note}</p>
             </>}
             {dataGovernanceObject.kind === "leakage_audit" && <>
-              <p>{dataGovernanceObject.value.rigor_profile} · {dataGovernanceObject.value.findings.length} finding(s)</p>
-              {dataGovernanceObject.value.findings.length ? <ul className="data-governance-findings">{dataGovernanceObject.value.findings.map((finding, index) => <li key={`${finding.code}-${index}`}><strong>{finding.severity.toUpperCase()} · {finding.code}</strong><span>{finding.remediation}</span></li>)}</ul> : <p>No structural findings were recorded.</p>}
+              <p>{dataGovernanceObject.value.rigor_profile} · {dataGovernanceObject.value.findings.length}{ui(" finding(s)", " замечаний")}</p>
+              {dataGovernanceObject.value.findings.length ? <ul className="data-governance-findings">{dataGovernanceObject.value.findings.map((finding, index) => <li key={`${finding.code}-${index}`}><strong>{finding.severity.toUpperCase()} · {finding.code}</strong><span>{finding.remediation}</span></li>)}</ul> : <p>{ui("No structural findings were recorded.", "Структурных замечаний нет.")}</p>}
               <p className="scientific-note">{dataGovernanceObject.value.scientific_note}</p>
             </>}
           </section>}
-          <div className="data-layout">
-            <div>
+          <div className="data-layout" id="mint-data-source" tabIndex={-1}>
+            <div className="data-editor mint-surface">
+              <div className="data-import-bar"><div className="data-import-title"><WorkbenchMark kind="data"/><div><strong>{ui("Dataset", "Набор данных")}</strong>{datasetState && <small>{datasetState.profile.row_count} {ui("rows", "строк")} · {datasetState.contract.feature_columns.length} {ui("features", "признаков")}</small>}</div></div><div className="form-actions">
+                <input
+                  ref={datasetFileInputRef}
+                  aria-label={ui("Dataset CSV or XLSX file", "Файл CSV или XLSX")}
+                  type="file"
+                  accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                  hidden
+                  onChange={selectDatasetFile}
+                />
+                <Button
+                  view="outlined"
+                  disabled={!datasetStateResolved || project.read_only || inspectingDatasetFile || importingDatasetFile || confirmingCsvDataset}
+                  onClick={() => datasetFileInputRef.current?.click()}
+                  data-ruflex-action="dataset.import"
+                >
+                  {inspectingDatasetFile ? ui("Inspecting file…", "Проверка файла…") : importingDatasetFile ? ui("Importing…", "Импорт…") : ui("Import CSV / XLSX", "Выбрать CSV / XLSX")}
+                </Button>
+              </div></div>
+          {datasetState && (
+            <section className="saved-dataset-preview">
+              <h2>{ui("Stored dataset preview", "Сохранённые данные")}</h2>
+              <DatasetPreviewPlot dataset={datasetState} theme={theme}/>
+              <div className="data-table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      {Object.keys(datasetState.preview[0] ?? {}).map(
+                        (column) => (
+                          <th key={column} scope="col" className={column === datasetState.contract.target ? "target-column" : undefined}>{column}{column === datasetState.contract.target && <small className="column-role-label">{ui("Target", "Цель")}</small>}</th>
+                        ),
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {datasetState.preview.slice(0, 12).map((row, index) => (
+                      <tr key={index}>
+                        {Object.keys(datasetState.preview[0] ?? {}).map(
+                          (column) => (
+                            <td key={column} className={column === datasetState.contract.target ? "target-column" : undefined}>{String(row[column] ?? "∅")}</td>
+                          ),
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
               <DatasetLibrary disabled={project.read_only || !datasetStateResolved || importingDatasetFile || confirmingCsvDataset} onLoad={(item) => {
                 updateCsvText(item.csv);
                 setTarget(item.target);
@@ -2153,25 +2290,20 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
                 setExcludedColumns("");
                 setStatus("Учебный набор подставлен в черновик. Проверьте данные и нажмите «Далее».");
               }} />
-              <div className="data-next-step" data-testid="data-next-step">
-                <div><strong>{ui("Data → Model → Results", "Данные → Модель → Результат")}</strong><p>{ui("Choose the target and task. Continue saves any data changes and opens model choice; training starts separately.", "Выберите цель и задачу. Далее изменения данных сохранятся и откроется выбор модели. Обучение запускается отдельно.")}</p></div>
-                <Button view="action" data-ruflex-action="dataset.continue" disabled={!datasetStateResolved || project.read_only || importingDatasetFile || confirmingCsvDataset || inspectingDatasetFile || !target.trim() || !(pendingDatasetFile ? pendingDatasetProfile : profile)} onClick={continueFromData}>
-                  {importingDatasetFile || confirmingCsvDataset ? ui("Preparing data…", "Подготовка данных…") : ui("Next: choose a model", "Далее: выбрать модель")}
-                </Button>
-              </div>
               {!dataset && datasetStateStatus === "none" && !pendingDatasetFile && <div className="info-message" role="status">{ui("This CSV is an editable draft only; inspect it and confirm the dataset contract to save it.", "Это черновик. Проверьте данные и сохраните набор.")}</div>}
               {(datasetStateStatus === "none" || datasetStateStatus === "available" && (datasetState?.profile.row_count ?? 0) <= 3) && !project.read_only && <div className="info-message" role="group" aria-label={ui("Synthetic practice dataset", "Учебный набор данных")}>
-                <p>{ui("The three-row editor example is for inspecting roles, not model training. For a first training run, load 80 deterministic synthetic practice rows or import your own dataset. Practice data is not research evidence.", "Для тренировки можно загрузить учебный набор из 80 строк или свои данные. Учебный набор не является исследовательским доказательством.")}</p>
+                <p>{ui("80 synthetic practice rows; not research evidence. The three-row draft is for inspecting roles.", "80 синтетических учебных строк. Черновик из трёх строк — для проверки ролей.")}</p>
                 <Button view="outlined" disabled={importingDatasetFile || confirmingCsvDataset} onClick={() => {
                   updateCsvText(SYNTHETIC_PRACTICE_CSV);
                   setTarget("target");
                   setTask("binary_classification");
                   setIdColumns("entity_id");
                   setExcludedColumns("");
-                  setStatus("Synthetic practice draft loaded; inspect and confirm it before training");
+                  setStatus(ui("Synthetic practice draft loaded; inspect and confirm it before training", "Учебные данные загружены. Проверьте столбцы и сохраните набор."));
                 }}>{ui("Load synthetic practice CSV (80 rows)", "Загрузить учебные данные (80 строк)")}</Button>
-                <p className="property-description">{ui("This replaces only the unsaved CSV editor draft. Confirming it creates a normal persisted DatasetContract; it never starts training or opens the final test.", "Заменится только черновик CSV. Обучение и финальный тест не запустятся.")}</p>
+                <p className="property-description">{ui("This replaces only the unsaved CSV editor draft. Confirming it creates a normal persisted DatasetContract; it never starts training or opens the final test.", "Заменяется только черновик CSV.")}</p>
               </div>}
+              <details className="csv-editor" open={!pendingDatasetFile}><summary>{ui("CSV editor", "Редактор CSV")}</summary>
               <label className="field-label">
                 {ui("CSV data", "Данные CSV")}
                 <textarea
@@ -2182,7 +2314,9 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
                   rows={8}
                 />
               </label>
-              <div className="contract-grid">
+              </details>
+              <div className="contract-grid mint-schema-fields" id="mint-data-schema" tabIndex={-1}>
+                <h3>{ui("Dataset schema", "Схема данных")}</h3>
                 <label className="field-label">
                   {ui("Target", "Целевой столбец")}
                   {pendingDatasetProfile ? (
@@ -2218,33 +2352,30 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
                 </label>
               </div>
               <p className="property-description">{ui("Excluded columns remain in the source dataset but are not passed to model fitting. Confirm the exact names before saving the contract.", "Исключённые столбцы сохранятся в исходных данных, но не попадут в модель.")}</p>
+              {pendingDatasetProfile && (
+                <div className="data-summary" aria-label={ui("Selected file schema preview", "Предпросмотр структуры файла")}>
+                  {ui(`Candidate preview · ${pendingDatasetFile?.name} · ${pendingDatasetProfile.row_count} rows · ${pendingDatasetProfile.columns.length} columns · not saved`, `Предпросмотр · ${pendingDatasetFile?.name} · ${pendingDatasetProfile.row_count} строк · ${pendingDatasetProfile.columns.length} столбцов · не сохранено`)}
+                  <div className="data-table-wrap"><table className="data-table"><thead><tr><th>{ui("column", "столбец")}</th><th>{ui("proposed role", "предложено")}</th><th>{ui("confirmed role", "выбрано")}</th><th>{ui("type", "тип")}</th></tr></thead><tbody>{pendingDatasetProfile.columns.map((column) => <tr key={column.name} className={columnRole(column.name) === "target" ? "target-row" : undefined}><td>{column.name}</td><td>{uiStatus(column.proposed_role)}</td><td><select aria-label={ui(`Role for ${column.name}`, `Роль столбца ${column.name}`)} value={columnRole(column.name)} disabled={!datasetStateResolved || project.read_only || importingDatasetFile || confirmingCsvDataset} onChange={(event) => assignColumnRole(column.name, event.target.value as "target" | "id" | "excluded" | "feature")}><option value="feature">{ui("Model feature", "Признак модели")}</option><option value="target">{ui("Target", "Цель")}</option><option value="id">ID</option><option value="excluded">{ui("Exclude from model", "Исключить")}</option></select></td><td>{column.semantic_type} · {column.dtype}</td></tr>)}</tbody></table></div>
+                </div>
+              )}
+              {profile && !pendingDatasetFile && (
+                <div className="data-summary">
+                  {ui(`Rows: ${profile.row_count} · columns: ${profile.columns.length} · ID candidates: ${profile.id_candidates.join(", ") || "none"}`, `Строк: ${profile.row_count} · столбцов: ${profile.columns.length} · возможные ID: ${profile.id_candidates.join(", ") || "нет"}`)}
+                  <div className="info-message">{ui("Role proposals are advisory. Select each column's role here or edit the fields above; changes remain a draft until you confirm the DatasetContract.", "Проверьте роли столбцов: предложения автоматические. До сохранения изменения остаются черновиком.")}</div>
+                  <div className="data-table-wrap"><table className="data-table"><thead><tr><th>{ui("column", "столбец")}</th><th>{ui("proposal", "предложено")}</th><th>{ui("confirmed role", "выбрано")}</th><th>{ui("confidence", "уверенность")}</th><th>{ui("reason", "основание")}</th></tr></thead><tbody>{profile.columns.map((column) => <tr key={column.name} className={columnRole(column.name) === "target" ? "target-row" : undefined}><td>{column.name}</td><td>{uiStatus(column.proposed_role)}</td><td><select aria-label={ui(`Role for ${column.name}`, `Роль столбца ${column.name}`)} value={columnRole(column.name)} disabled={!datasetStateResolved || project.read_only || importingDatasetFile || confirmingCsvDataset} onChange={(event) => assignColumnRole(column.name, event.target.value as "target" | "id" | "excluded" | "feature")}><option value="feature">{ui("Model feature", "Признак модели")}</option><option value="target">{ui("Target", "Цель")}</option><option value="id">ID</option><option value="excluded">{ui("Exclude from model", "Исключить")}</option></select></td><td>{Math.round(column.role_confidence * 100)}%</td><td><details><summary>{ui("Details","Подробности")}</summary>{column.role_reason}</details></td></tr>)}</tbody></table></div>
+                </div>
+              )}
               <div className="form-actions">
-                <Button view="outlined" disabled={!datasetStateResolved || importingDatasetFile || confirmingCsvDataset} onClick={inspectCsv} data-ruflex-action="dataset.inspect">
+                <Button view="outlined" disabled={!datasetStateResolved || !!pendingDatasetFile || importingDatasetFile || confirmingCsvDataset} onClick={inspectCsv} data-ruflex-action="dataset.inspect">
                   {ui("Inspect dataset", "Проверить данные")}
                 </Button>
                 <Button
                   view="action"
-                  disabled={!datasetStateResolved || !profile || !target.trim() || project.read_only || confirmingCsvDataset || importingDatasetFile}
+                  disabled={!datasetStateResolved || !!pendingDatasetFile || !profile || !target.trim() || project.read_only || confirmingCsvDataset || importingDatasetFile}
                   onClick={confirmCsv}
                   data-ruflex-action="dataset.confirm"
                 >
                   {confirmingCsvDataset ? ui("Saving dataset…", "Сохранение…") : ui("Confirm dataset contract", "Сохранить набор данных")}
-                </Button>
-                <input
-                  ref={datasetFileInputRef}
-                  aria-label={ui("Dataset CSV or XLSX file", "Файл CSV или XLSX")}
-                  type="file"
-                  accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                  hidden
-                  onChange={selectDatasetFile}
-                />
-                <Button
-                  view="outlined"
-                  disabled={!datasetStateResolved || project.read_only || inspectingDatasetFile || importingDatasetFile || confirmingCsvDataset}
-                  onClick={() => datasetFileInputRef.current?.click()}
-                  data-ruflex-action="dataset.import"
-                >
-                  {inspectingDatasetFile ? ui("Inspecting file…", "Проверка файла…") : importingDatasetFile ? ui("Importing…", "Импорт…") : ui("Import CSV / XLSX", "Выбрать CSV / XLSX")}
                 </Button>
                 {pendingDatasetFile && (
                   <>
@@ -2255,19 +2386,6 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
                   </>
                 )}
               </div>
-              {pendingDatasetProfile && (
-                <div className="data-summary" aria-label={ui("Selected file schema preview", "Предпросмотр структуры файла")}>
-                  {ui(`Candidate preview · ${pendingDatasetFile?.name} · ${pendingDatasetProfile.row_count} rows · ${pendingDatasetProfile.columns.length} columns · not saved`, `Предпросмотр · ${pendingDatasetFile?.name} · ${pendingDatasetProfile.row_count} строк · ${pendingDatasetProfile.columns.length} столбцов · не сохранено`)}
-                  <div className="data-table-wrap"><table className="data-table"><thead><tr><th>{ui("column", "столбец")}</th><th>{ui("proposed role", "предложено")}</th><th>{ui("confirmed role", "выбрано")}</th><th>{ui("type", "тип")}</th></tr></thead><tbody>{pendingDatasetProfile.columns.map((column) => <tr key={column.name}><td>{column.name}</td><td>{column.proposed_role}</td><td><select aria-label={ui(`Role for ${column.name}`, `Роль столбца ${column.name}`)} value={columnRole(column.name)} disabled={!datasetStateResolved || project.read_only || importingDatasetFile || confirmingCsvDataset} onChange={(event) => assignColumnRole(column.name, event.target.value as "target" | "id" | "excluded" | "feature")}><option value="feature">{ui("Model feature", "Признак модели")}</option><option value="target">{ui("Target", "Цель")}</option><option value="id">ID</option><option value="excluded">{ui("Exclude from model", "Исключить")}</option></select></td><td>{column.semantic_type} · {column.dtype}</td></tr>)}</tbody></table></div>
-                </div>
-              )}
-              {profile && !pendingDatasetFile && (
-                <div className="data-summary">
-                  {ui(`Rows: ${profile.row_count} · columns: ${profile.columns.length} · ID candidates: ${profile.id_candidates.join(", ") || "none"}`, `Строк: ${profile.row_count} · столбцов: ${profile.columns.length} · возможные ID: ${profile.id_candidates.join(", ") || "нет"}`)}
-                  <div className="info-message">{ui("Role proposals are advisory. Select each column's role here or edit the fields above; changes remain a draft until you confirm the DatasetContract.", "Проверьте роли столбцов: предложения автоматические. До сохранения изменения остаются черновиком.")}</div>
-                  <div className="data-table-wrap"><table className="data-table"><thead><tr><th>{ui("column", "столбец")}</th><th>{ui("proposal", "предложено")}</th><th>{ui("confirmed role", "выбрано")}</th><th>{ui("confidence", "уверенность")}</th><th>{ui("reason", "основание")}</th></tr></thead><tbody>{profile.columns.map((column) => <tr key={column.name}><td>{column.name}</td><td>{column.proposed_role}</td><td><select aria-label={ui(`Role for ${column.name}`, `Роль столбца ${column.name}`)} value={columnRole(column.name)} disabled={!datasetStateResolved || project.read_only || importingDatasetFile || confirmingCsvDataset} onChange={(event) => assignColumnRole(column.name, event.target.value as "target" | "id" | "excluded" | "feature")}><option value="feature">{ui("Model feature", "Признак модели")}</option><option value="target">{ui("Target", "Цель")}</option><option value="id">ID</option><option value="excluded">{ui("Exclude from model", "Исключить")}</option></select></td><td>{Math.round(column.role_confidence * 100)}%</td><td>{column.role_reason}</td></tr>)}</tbody></table></div>
-                </div>
-              )}
             </div>
             <aside className="data-health">
               <span className="eyebrow">{ui("DATASET HEALTH", "ПРОВЕРКА ДАННЫХ")}</span>
@@ -2295,10 +2413,9 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
           </div>
           {dataset && (
             <div className="data-summary">
-              {ui("Contract:", "Набор:")} {dataset.contract.target} · {dataset.contract.task}
-              <small> · {ui("Row identity:", "Идентификатор строки:")} {dataset.contract.row_identity_scheme}</small>
-              <small> · {ui("Source:", "Источник:")} {dataset.contract.source_format.toUpperCase()} · SHA-256: <code>{dataset.contract.source_artifact_sha256}</code></small>
-              {(dataset.contract.source_artifact_sha256 === SYNTHETIC_PRACTICE_SHA256 || learningDatasetForHash(dataset.contract.source_artifact_sha256)) && <p className="scientific-note" data-testid="synthetic-practice-provenance">{ui("These exact dataset bytes match the RuFLEX synthetic practice fixture. This is a training walkthrough, not benchmark or research evidence.", "Это синтетический учебный набор RuFLEX, не реальные измерения и не исследовательские результаты.")}</p>}
+              {ui("Contract:", "Набор:")} <strong>{dataset.contract.target}</strong> · {dataset.contract.task === "regression" ? ui("regression", "регрессия") : dataset.contract.task === "binary_classification" ? ui("binary_classification", "бинарная классификация") : dataset.contract.task} · {datasetState && <>{datasetState.profile.row_count} {ui("rows", "строк")} · </>}{dataset.contract.feature_columns.length} {ui("features", "признаков")} · {dataset.contract.source_format.toUpperCase()}
+              <details><summary>{ui("Dataset identity", "Сведения о файле")}</summary><small>{ui("Row identity:", "Идентификатор строки:")} {dataset.contract.row_identity_scheme}</small><br/><small>{ui("Source:", "Источник:")} {dataset.contract.source_format.toUpperCase()} · SHA-256: <code>{dataset.contract.source_artifact_sha256}</code></small></details>
+              {(dataset.contract.source_artifact_sha256 === SYNTHETIC_PRACTICE_SHA256 || learningDatasetForHash(dataset.contract.source_artifact_sha256)) && <p className="scientific-note" data-testid="synthetic-practice-provenance">{ui("Source: RuFLEX synthetic practice fixture.", "Источник: синтетический учебный набор RuFLEX.")}</p>}
               <details aria-label={ui("Frozen dataset roles", "Зафиксированные роли столбцов")}>
                 <summary>{ui(`Confirmed roles · ${dataset.contract.feature_columns.length} model features · ${dataset.contract.id_columns.length} IDs · ${dataset.contract.excluded_columns.length} other columns excluded`, `Роли столбцов · признаков: ${dataset.contract.feature_columns.length} · ID: ${dataset.contract.id_columns.length} · исключено: ${dataset.contract.excluded_columns.length}`)}</summary>
                 <p><strong>{ui("Model features:", "Признаки модели:")}</strong> {dataset.contract.feature_columns.join(", ") || ui("none", "нет")}</p>
@@ -2307,41 +2424,13 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
               </details>
             </div>
           )}
-          {datasetState && (
-            <>
-              <h2>{ui("Stored dataset preview", "Сохранённые данные")}</h2>
-              <div className="data-table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      {Object.keys(datasetState.preview[0] ?? {}).map(
-                        (column) => (
-                          <th key={column}>{column}</th>
-                        ),
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {datasetState.preview.slice(0, 12).map((row, index) => (
-                      <tr key={index}>
-                        {Object.keys(datasetState.preview[0] ?? {}).map(
-                          (column) => (
-                            <td key={column}>{String(row[column] ?? "∅")}</td>
-                          ),
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
+          {dataset && datasetStateResolved && <TrainDatasetStatistics key={`${project.session_id}:${dataset.contract.dataset_fingerprint}`} sessionId={project.session_id} contract={dataset.contract} runs={trainingRuns} runListStatus={trainingRunsStatus} runListError={trainingRunsError} onRetryRuns={() => setTrainingRunsReload(n=>n+1)} />}
           {dataset && (
-            <>
+            <section className="mint-surface mint-scope" id="mint-data-scope" tabIndex={-1}>
               <h2>{ui("What counts as new?", "Что считать новыми данными?")}</h2>
-              {generalizationHydrationStatus === "loading" && <p role="status" data-testid="generalization-loading">Checking the saved GeneralizationContract… Scope-dependent review is paused until this read completes.</p>}
-              {generalizationHydrationStatus === "none" && <p className="property-description" data-testid="generalization-empty">No saved GeneralizationContract exists for this project yet.</p>}
-              {generalizationHydrationStatus === "error" && <div className="error" role="alert" data-testid="generalization-hydration-error"><strong>Saved GeneralizationContract could not be verified. Scope-dependent review is paused.</strong><p>{generalizationHydrationError}</p><Button view="outlined" onClick={() => setGeneralizationHydrationReload((current) => current + 1)}>Retry GeneralizationContract</Button></div>}
+              {generalizationHydrationStatus === "loading" && <p role="status" data-testid="generalization-loading">{ui("Checking the saved GeneralizationContract… Scope-dependent review is paused until this read completes.", "Проверка сохранённой области применения…")}</p>}
+              {generalizationHydrationStatus === "none" && <p className="property-description" data-testid="generalization-empty">{ui("No saved GeneralizationContract exists for this project yet.","Область применения не задана.")}</p>}
+              {generalizationHydrationStatus === "error" && <div className="error" role="alert" data-testid="generalization-hydration-error"><strong>{ui("Saved GeneralizationContract could not be verified. Scope-dependent review is paused.", "Не удалось проверить область применения. Связанные проверки приостановлены.")}</strong><p>{generalizationHydrationError}</p><Button view="outlined" onClick={() => setGeneralizationHydrationReload((current) => current + 1)}>{ui("Retry GeneralizationContract", "Повторить проверку области применения")}</Button></div>}
               <div className="contract-grid">
                 <label className="field-label">
                   {ui("Intended use", "Назначение")}
@@ -2370,7 +2459,7 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
                 <label className="field-label">
                   {ui("Scope field", "Поле области применения")}
                   <select
-                    aria-label="Generalization scope field"
+                    aria-label={ui("Generalization scope field", "Поле области применения")}
                     value={scopeField || datasetState?.contract.id_columns[0] || datasetState?.contract.feature_columns[0] || ""}
                     disabled={generalizationMutationOperation !== null}
                     onChange={(event) => setScopeField(event.target.value)}
@@ -2381,9 +2470,9 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
                   </select>
                 </label>
                 <label className="field-label">
-                  Candidate value to classify
+                  {ui("Candidate value to classify","Проверяемое значение")}
                   <TextInput
-                    aria-label="Generalization candidate value"
+                    aria-label={ui("Generalization candidate value", "Проверяемое значение")}
                     value={scopeCandidateValue}
                     disabled={generalizationMutationOperation !== null}
                     onUpdate={setScopeCandidateValue}
@@ -2391,9 +2480,9 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
                   />
                 </label>
                 <label className="field-label">
-                  Supported values
+                  {ui("Supported values","Допустимые значения")}
                   <TextInput
-                    aria-label="Supported scope values"
+                    aria-label={ui("Supported scope values", "Допустимые значения")}
                     value={supportedScopeValues}
                     disabled={generalizationMutationOperation !== null}
                     onUpdate={setSupportedScopeValues}
@@ -2401,9 +2490,9 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
                   />
                 </label>
                 <label className="field-label">
-                  Forbidden values
+                  {ui("Forbidden values","Запрещённые значения")}
                   <TextInput
-                    aria-label="Forbidden scope values"
+                    aria-label={ui("Forbidden scope values", "Запрещённые значения")}
                     value={forbiddenScopeValues}
                     disabled={generalizationMutationOperation !== null}
                     onUpdate={setForbiddenScopeValues}
@@ -2430,7 +2519,7 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
                   onClick={createGeneralization}
                   data-ruflex-action="generalization.declare"
                 >
-                  {generalizationMutationOperation === "declare" ? "Declaring…" : "Declare generalization contract"}
+                  {generalizationMutationOperation === "declare" ? ui("Declaring…","Сохранение…") : ui("Declare generalization contract","Сохранить область применения")}
                 </Button>
                 <Button
                   view="action"
@@ -2446,13 +2535,12 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
                   onClick={freezeGeneralization}
                   data-ruflex-action="generalization.freeze"
                 >
-                  {generalizationMutationOperation === "freeze" ? "Freezing…" : "Freeze evaluation contract"}
+                  {generalizationMutationOperation === "freeze" ? ui("Freezing…","Фиксация…") : ui("Freeze evaluation contract","Зафиксировать область применения")}
                 </Button>
               </div>
               {generalization && (
                 <div className="generalization-contract-card">
-                  <div className="artifact-details">
-                    Split recommendation:{" "}
+                  <div className="artifact-details">{ui("Split recommendation:", "Рекомендуемое разбиение:")}{" "}
                     {generalization.recommendations
                       .map((item) => item.family)
                       .join(", ")}{" "}
@@ -2467,28 +2555,28 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
                   </div>
                   <div className="generalization-scope-grid">
                     <div>
-                      <span className="eyebrow">SUPPORTED SCOPE</span>
+                      <span className="eyebrow">{ui("SUPPORTED SCOPE", "Область применения")}</span>
                       {generalization.contract.supported_scope.length
                         ? generalization.contract.supported_scope.map((rule, index) => <p key={`supported-${index}`}><code>{rule.field} {rule.operator} {JSON.stringify(rule.value)}</code><br /><small>{rule.rationale}</small></p>)
-                        : <p><StatusBadge tone="warning">not explicitly bounded</StatusBadge> <small>No supported-scope rule was declared; this contract must not be read as evidence of unrestricted generalization.</small></p>}
+                        : <p><StatusBadge tone="warning">{ui("not explicitly bounded", "Границы не заданы")}</StatusBadge> <small>{ui("No supported-scope rule was declared; this contract must not be read as evidence of unrestricted generalization.", "Допустимая область не задана. Это не подтверждает обобщение без ограничений.")}</small></p>}
                     </div>
                     <div>
-                      <span className="eyebrow">FORBIDDEN / OUTSIDE SCOPE</span>
+                      <span className="eyebrow">{ui("FORBIDDEN / OUTSIDE SCOPE", "Вне области применения")}</span>
                       {generalization.contract.forbidden_scope.length
                         ? generalization.contract.forbidden_scope.map((rule, index) => <p key={`forbidden-${index}`}><code>{rule.field} {rule.operator} {JSON.stringify(rule.value)}</code><br /><small>{rule.rationale}</small></p>)
-                        : <p><small>No explicit forbidden-value rule.</small></p>}
-                      <p><strong>Outside supported scope: {generalization.contract.unsupported_action}</strong></p>
+                        : <p><small>{ui("No explicit forbidden-value rule.", "Явных запретов нет.")}</small></p>}
+                      <p><strong>{ui("Outside supported scope: ", "Вне области применения: ")}{generalization.contract.unsupported_action}</strong></p>
                     </div>
                   </div>
                   <div className="form-actions">
-                    <Button view="outlined" disabled={generalizationHydrationStatus !== "available" || !datasetState?.preview.length} onClick={() => checkScope("preview")}>Check first preview row</Button>
-                    <Button view="outlined" disabled={generalizationHydrationStatus !== "available" || !datasetState?.preview.length || !scopeCandidateValue.trim()} onClick={() => checkScope("candidate")}>Check candidate scope</Button>
+                    <Button view="outlined" disabled={generalizationHydrationStatus !== "available" || !datasetState?.preview.length} onClick={() => checkScope("preview")}>{ui("Check first preview row", "Проверить первую строку")}</Button>
+                    <Button view="outlined" disabled={generalizationHydrationStatus !== "available" || !datasetState?.preview.length || !scopeCandidateValue.trim()} onClick={() => checkScope("candidate")}>{ui("Check candidate scope", "Проверить значение")}</Button>
                     {scopeClassification && <StatusBadge tone={scopeClassification.disposition === "ALLOW" ? "success" : scopeClassification.disposition === "BLOCK" ? "danger" : "warning"}>{scopeClassification.disposition}</StatusBadge>}
                   </div>
                   {scopeClassification && <p className="property-description">{scopeClassification.reasons.join(" ")}</p>}
                 </div>
               )}
-            </>
+            </section>
           )}
           {error && (
             <div className="error" role="alert">
@@ -2498,16 +2586,17 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
         </section>
       ) : active === "MODELS" ? (
         <>
-        <section className="feature-workspace model-route-guide" data-testid="model-route-guide">
-          <strong>{ui("Trainable models", "Обучаемые модели")}</strong>
-          <p>{ui("Choose logistic or linear regression, trees, ensembles, MLP, or a neuro-fuzzy model in Training. This section below edits a separate rule-based FIS.", "Регрессия, деревья, ансамбли, MLP и нейро-нечёткая модель выбираются в «Обучении». Ниже — отдельный редактор правил FIS.")}</p>
+        <WorkspaceSectionNav items={[{id: "mint-model-catalog", label: ui("Catalog", "Каталог")}, {id: "mint-fis-editor", label: ui("FIS editor", "Редактор FIS")}]}/>
+        <section className="feature-workspace model-route-guide" id="mint-model-catalog" tabIndex={-1} data-testid="model-route-guide">
+          <div className="choice-heading"><WorkbenchMark kind="anfis"/><div><strong>{ui("Trainable models", "Обучаемые модели")}</strong><p>{ui("Choose logistic or linear regression, trees, ensembles, MLP, or a neuro-fuzzy model in Training. This section below edits a separate rule-based FIS.", "ANFIS, регрессия, деревья и MLP. Ниже — редактор нечётких правил FIS.")}</p></div></div>
           {datasetStateStatus === "available" && datasetState ? (
-            <Button view="action" onClick={() => setActive("STUDIES")} data-ruflex-action="models.open-training">{ui("Choose a model to train", "Выбрать модель для обучения")}</Button>
+            <Button view="action" onClick={() => { setResearchOpen(false); setActive("STUDIES"); }} data-ruflex-action="models.open-training">{ui("Choose a model to train", "Выбрать модель для обучения")}</Button>
           ) : datasetStateStatus === "none" ? (
             <Button view="action" onClick={() => setActive("DATA")} data-ruflex-action="models.open-data">{ui("Save data first", "Сначала сохранить данные")}</Button>
           ) : <p role="status">{datasetStateStatus === "error" ? ui("Dataset state could not be verified. Open Data and retry before creating a model.", "Не удалось проверить данные. Откройте «Данные» и повторите проверку.") : ui("Checking saved data…", "Проверка сохранённых данных…")}</p>}
         </section>
-        <BuildWorkspace
+        <ModelCatalog/>
+        <section id="mint-fis-editor" tabIndex={-1} className="mint-fis-editor"><BuildWorkspace
           project={project}
           dataset={datasetState}
           evaluation={fisEvaluation}
@@ -2531,10 +2620,12 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
             void refreshArtifactInventory(project.session_id);
           })}
           onOpenTrace={() => setActive("EVIDENCE")}
-        />
+        /></section>
         </>
       ) : active === "STUDIES" ? (
-        <ExperimentWorkspace
+        <>
+        <div className="research-entry"><div className="choice-heading"><WorkbenchMark kind="research"/><div><strong>{ui("Comparative experiment", "Сравнение моделей")}</strong><p>{ui("Models on one fixed split", "Единое разбиение данных")}</p></div></div><Button view="outlined" data-ruflex-action="research.open" data-testid="research-open" onClick={() => setResearchOpen(!researchOpen)}>{researchOpen ? ui("Single model / studies", "Отдельные модели / серии") : ui("Research Studio", "Research Studio · Исследование")}</Button></div>
+        {researchOpen ? <ResearchStudio key={project.session_id} project={project} dataset={datasetState} theme={theme} onOpenData={() => setActive("DATA")} /> : <ExperimentWorkspace
           project={project}
           dataset={datasetState}
           datasetHydrationStatus={datasetStateStatus}
@@ -2560,11 +2651,17 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
           onStudy={bindProjectSession(project.session_id, (study) => { setTrainingStudy(study); setTrainingStudyStatus("available"); setTrainingStudyError(null); })}
           onStabilityAnalysisChange={bindProjectSession(project.session_id, handleStabilityAnalysisChange)}
           onStabilityGatePolicyChange={bindProjectSession(project.session_id, setStabilityGatePolicy)}
-        />
+        />}
+        </>
       ) : active === "ANALYSES" ? (
+        <>
+        <WorkspaceSectionNav items={[{id: "mint-validation", label: ui("Validation", "Валидация")}, ...(trainingRun ? [{id: "mint-final-test", label: ui("Final TEST", "Финальный тест")}] : []), {id: "mint-external", label: ui("External prediction", "Внешний прогноз")}]}/>
         <EvaluationWorkspace key={project.session_id} project={project} dataset={datasetState} datasetHydrationStatus={datasetStateStatus} datasetHydrationError={datasetStateError} onRetryDatasetHydration={() => setDatasetStateReload((current) => current + 1)} fis={fis} modelContextStatus={overviewContextSessionId === project.session_id ? overviewContextStatus : "loading"} modelContextError={overviewContextError} onRetryModelContext={() => setOverviewContextReload((current) => current + 1)} run={trainingRun} runs={trainingRuns} runListStatus={trainingRunsStatus} runListError={trainingRunsError} onRetryRunList={() => setTrainingRunsReload((current) => current + 1)} study={trainingStudy} evaluation={analysisEvaluation} evaluationStatus={analysisEvaluationStatus} evaluationError={analysisEvaluationError} onRetryEvaluation={() => setAnalysisEvaluationReload((current) => current + 1)} validationPolicyEvidenceStatus={validationPolicyEvidenceStatus} validationPolicyEvidenceError={validationPolicyEvidenceError} onRetryValidationPolicyEvidence={() => setValidationPolicyEvidenceReload((current) => current + 1)} calibrationTransform={calibrationTransform} decisionThreshold={decisionThreshold} finalTestEvaluation={finalTestEvaluation} finalTestEvidenceStatus={finalTestEvidenceStatus} finalTestEvidenceError={finalTestEvidenceError} onRetryFinalTestEvidence={() => setFinalTestEvidenceReload((current) => current + 1)} comparison={analysisComparison} comparisonHydrationStatus={analysisComparisonHydrationStatus} comparisonHydrationError={analysisComparisonHydrationError} onRetryComparison={() => setAnalysisComparisonHydrationReload((current) => current + 1)} sliceAnalysis={sliceAnalysis} sliceAnalysisHydrationStatus={sliceAnalysisHydrationStatus} sliceAnalysisHydrationError={sliceAnalysisHydrationError} onRetrySliceAnalysis={() => setSliceAnalysisHydrationReload((current) => current + 1)} selectivePolicy={selectivePolicy} stabilityGatePolicy={stabilityGatePolicy} theme={theme} onEvaluation={bindProjectSession(project.session_id, (evaluation) => { setAnalysisEvaluation(evaluation); setAnalysisEvaluationStatus("available"); })} onCalibration={bindProjectSession(project.session_id, setCalibrationTransform)} onThreshold={bindProjectSession(project.session_id, setDecisionThreshold)} onSelectivePolicy={bindProjectSession(project.session_id, setSelectivePolicy)} onFinalTest={bindProjectSession(project.session_id, (evaluation) => { setFinalTestEvaluation(evaluation); if (evaluation) setFinalTestEvidenceStatus("available"); })} onSelectSuggestedRun={async (runId) => { const sessionId = project.session_id; if (!trainingRuns.some((candidate) => candidate.run_id === runId)) throw new Error("Suggested run is not in the verified saved run list."); const selected = await studioApi.getTrainingRun(sessionId, runId); if (projectSessionRef.current !== sessionId || selected.run_id !== runId) throw new Error("Project or suggested run identity changed while reopening."); setTrainingRun(selected); setStatus(`Inspecting validation candidate ${selected.model_kind} · ${runId.slice(0, 8)}`); }} onComparison={bindProjectSession(project.session_id, (comparison) => { setAnalysisComparison(comparison); setAnalysisComparisonHydrationStatus("available"); setAnalysisComparisonHydrationError(null); })} onSliceAnalysis={bindProjectSession(project.session_id, (analysis) => { setSliceAnalysis(analysis); setSliceAnalysisHydrationStatus("available"); setSliceAnalysisHydrationError(null); })} />
+        <ExternalPredictionWorkspace key={`external-${project.session_id}`} project={project} theme={theme} runs={trainingRuns} runListStatus={trainingRunsStatus} runListError={trainingRunsError} onRetryRunList={() => setTrainingRunsReload((current) => current+1)} onSaved={() => { void refreshArtifactInventory(project.session_id); }} />
+        </>
       ) : active === "EVIDENCE" ? (
         <EvidenceWorkspace
+          onOpenResearch={() => { setActive("STUDIES"); setResearchOpen(true); }}
           project={project}
           dataset={datasetState}
           fis={fis}
@@ -2642,12 +2739,18 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
             setAssuranceHydrationError(null);
           })}
         />
+      ) : active === "HISTORY" ? (
+        <section className="feature-workspace mint-history">
+          <p className="property-description">{ui("Saved project objects and previous results. Open an object to inspect its actual persisted state.", "Сохранённые объекты и предыдущие результаты. Откройте объект, чтобы изучить его сохранённое состояние.")}</p>
+          <ProjectLineage graph={overviewContextSessionId === project.session_id ? lineage : null} status={overviewContextSessionId === project.session_id ? lineageStatus : "loading"} error={lineageError} objectError={lineageObjectError} onRetryObject={() => { if (lineageRetryNode) void openLineageNode(lineageRetryNode); }} onRetry={() => setLineageReload((current) => current + 1)} onOpen={openLineageNode} historyMode/>
+        </section>
       ) : (
         <section className="foundation-workspace">
+          <section className="mint-hero mint-project-hero"><div><span className="eyebrow">{ui("Project overview", "Обзор проекта")}</span><h1>{project.name}</h1><p>{lineageStatus === "loaded" && lineage ? `${lineage.nodes.length} ${ui("saved objects", "сохранённых объектов")}` : ui("Saved data, models and results", "Данные, модели и результаты")}</p></div><RibbonArtwork/></section>
           {overviewContextStatus === "loading" && <div role="status">{ui("Checking saved model and training context before showing project next steps…", "Проверка сохранённых моделей…")}</div>}
           {overviewContextStatus === "error" && <div className="error" role="alert"><strong>{ui("Could not verify saved model or training context.", "Не удалось проверить сохранённые модели.")}</strong><p>{overviewContextError ?? ui("The project is not assumed to be empty after a failed read.", "Состояние проекта неизвестно.")}</p><Button view="outlined" onClick={() => setOverviewContextReload((current) => current + 1)}>{ui("Retry project context check", "Повторить проверку")}</Button></div>}
           {integrityStatus === "error" && <div className="error" role="alert"><strong>{ui("Project integrity is unavailable.", "Проверка целостности недоступна.")}</strong><p>{integrityError ?? ui("Persisted project evidence has not been verified.", "Сохранённые объекты не проверены.")}</p><Button view="outlined" onClick={() => setIntegrityReload((current) => current + 1)}>{ui("Retry integrity check", "Повторить проверку")}</Button></div>}
-          {integrityStatus === "available" && integrity && integrity.status !== "PASS" && <div className="trace-card project-integrity-summary" data-testid="project-integrity" role="alert"><div className="evidence-check-header"><strong>{ui("Project needs attention", "Нужно проверить проект")}</strong><StatusBadge tone={integrity.status === "FAIL" ? "danger" : "warning"}>{integrity.status}</StatusBadge></div><p>{ui(`${integrity.issues.length} issue(s) need review.`, `Проблем: ${integrity.issues.length}.`)}</p><details open><summary>{ui("Inspection details", "Подробности")}</summary><p>{integrity.scientific_note}</p>{integrity.issues.map((issue) => <p className="property-description" key={`${issue.code}-${issue.path}`}>{issue.code} · {issue.path} · {issue.detail}</p>)}</details></div>}
+          {integrityStatus === "available" && integrity && integrity.status !== "PASS" && <div className="trace-card project-integrity-summary" data-testid="project-integrity" role="alert"><div className="evidence-check-header"><strong>{ui("Project needs attention", "Проверьте целостность проекта")}</strong><StatusBadge tone={integrity.status === "FAIL" ? "danger" : "warning"}>{uiStatus(integrity.status)}</StatusBadge></div><p>{ui(`${integrity.issues.length} issue(s) need review.`, `Проблем: ${integrity.issues.length}.`)}</p><details open><summary>{ui("Inspection details", "Подробности")}</summary><p>{integrity.scientific_note}</p>{integrity.issues.map((issue) => <p className="property-description" key={`${issue.code}-${issue.path}`}>{issue.code} · {issue.path} · {issue.detail}</p>)}</details></div>}
           {overviewContextStatus === "loaded" && datasetStateStatus === "none" && !fis && !trainingRun && (
             <section className="quick-start-card" aria-label={ui("Optional quick start", "Начало работы")}>
               <div>
@@ -2662,16 +2765,16 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
               {projectStudyNextStep({ status: trainingStudyStatus, hasStudy: Boolean(trainingStudy), hasTrainingRun: Boolean(trainingRun) }) === "TRAIN" && <>
               <div>
                 <h2>{ui("Your dataset is ready for a model fit", "Данные готовы к обучению")}</h2>
-                <p>{ui("Review the model and split settings before training.", "Проверьте модель и разбиение перед запуском.")}</p>
+
               </div>
-              <Button view="action" onClick={() => setActive("STUDIES")} data-ruflex-action="project.quickstart.training">{ui("Open Training", "Открыть обучение")}</Button>
+              <Button view="action" onClick={() => { setResearchOpen(false); setActive("STUDIES"); }} data-ruflex-action="project.quickstart.training">{ui("Open Training", "Открыть обучение")}</Button>
               </>}
               {projectStudyNextStep({ status: trainingStudyStatus, hasStudy: Boolean(trainingStudy), hasTrainingRun: Boolean(trainingRun) }) === "OPEN_SAVED_STUDY" && <>
                 <div>
                   <h2>{ui("Your TrainingStudy is ready to inspect", "Эксперимент готов к просмотру")}</h2>
                   <p>{ui(`${trainingStudy?.name} · ${trainingStudy?.seed_runs.length} persisted runs. Open the study to review its selected run and validation evidence; no new fit is started.`, `${trainingStudy?.name} · ${trainingStudy?.seed_runs.length} запусков. Новое обучение не начнётся.`)}</p>
                 </div>
-                <Button view="action" onClick={() => setActive("STUDIES")} data-ruflex-action="project.quickstart.study">{ui("Open saved study", "Открыть эксперимент")}</Button>
+                <Button view="action" onClick={() => { setResearchOpen(false); setActive("STUDIES"); }} data-ruflex-action="project.quickstart.study">{ui("Open saved study", "Открыть эксперимент")}</Button>
               </>}
               {projectStudyNextStep({ status: trainingStudyStatus, hasStudy: Boolean(trainingStudy), hasTrainingRun: Boolean(trainingRun) }) === "CHECKING" && <p role="status">{ui("Checking saved study history before suggesting a next step…", "Проверка истории обучения…")}</p>}
               {projectStudyNextStep({ status: trainingStudyStatus, hasStudy: Boolean(trainingStudy), hasTrainingRun: Boolean(trainingRun) }) === "UNAVAILABLE" && <div role="alert"><strong>{ui("Saved study history could not be verified, so no training next step is suggested.", "Историю обучения проверить не удалось.")}</strong><p>{trainingStudyError}</p><Button view="outlined" onClick={() => setTrainingStudyReload((current) => current + 1)}>{ui("Retry study history", "Повторить проверку")}</Button></div>}
@@ -2680,15 +2783,21 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
           {overviewContextStatus === "loaded" && trainingRun && <section className="quick-start-card" aria-label={ui("Continue work", "Продолжить работу")}>
             <div>
               <h2>{analysisEvaluation ? ui("Review saved validation results", "Просмотрите результаты валидации") : ui("Evaluate the trained model", "Оцените обученную модель")}</h2>
-              <p>{ui("Open Analysis to inspect the selected run and its validation evidence.", "Откройте анализ, чтобы проверить модель и результаты на валидации.")}</p>
+
             </div>
             <Button view="action" onClick={() => setActive("ANALYSES")}>{ui("Open Analysis", "Открыть анализ")}</Button>
           </section>}
+          <section className="mint-workflow" aria-label={ui("Project workflow", "Рабочий процесс проекта")}>
+            <h2>{ui("Workflow", "Рабочий процесс")}</h2>
+            <div className="mint-workflow-grid">{([ ["DATA", "data", "Source and roles", "Источник и роли"], ["MODELS", "anfis", "Model and FIS", "Модель и FIS"], ["STUDIES", "stability", "Settings and runs", "Параметры и запуски"], ["ANALYSES", "research", "Validation and results", "Валидация и результаты"] ] as const).map(([section, mark, en, ru]) => <button key={section} type="button" className="mint-stage" aria-label={ui(`Go to ${WORKBENCH_TITLES_EN[section]}`, `Перейти в раздел «${WORKBENCH_TITLES_RU[section]}»`)} onClick={() => { if (section === "STUDIES") setResearchOpen(false); setActive(section); }}><WorkbenchMark kind={mark}/><span aria-hidden="true" className="mint-stage-arrow">→</span><strong>{ui(WORKBENCH_TITLES_EN[section], WORKBENCH_TITLES_RU[section])}</strong><small>{ui(en, ru)}</small></button>)}</div>
+          </section>
+          <div className="mint-project-overview-grid">
+          <div className="mint-project-main">
           {(lineageStatus === "error" || (lineageStatus === "loaded" && lineage?.nodes.some((node) => node.target !== "PROJECT"))) && <div className="project-lineage-panel">
             <div>
-              <span className="eyebrow">{ui("PROJECT LINEAGE", "ИСТОРИЯ ПРОЕКТА")}</span>
+
               <h3>{ui("Persisted provenance graph", "Данные, модели и результаты")}</h3>
-              <p>{ui("Saved data, models and results.", "Выберите объект, чтобы открыть именно его сохранённую версию.")}</p>
+
             </div>
             <ProjectLineage
               graph={lineage}
@@ -2700,6 +2809,7 @@ export function App({ theme, setTheme }: { theme: StudioTheme; setTheme: (theme:
               onOpen={openLineageNode}
             />
           </div>}
+          </div><aside className="mint-surface mint-project-facts"><h2>{ui("About the project", "О проекте")}</h2><dl className="compact-definition"><dt>{ui("Name", "Название")}</dt><dd>{project.name}</dd><dt>{ui("Access", "Режим")}</dt><dd>{project.read_only ? ui("Read only", "Только чтение") : ui("Read/write", "Чтение и запись")}</dd>{datasetStateStatus === "available" && datasetState && <><dt>{ui("Task", "Задача")}</dt><dd>{datasetState.contract.task === "regression" ? ui("Regression", "Регрессия") : datasetState.contract.task === "binary_classification" ? ui("Binary classification", "Бинарная классификация") : datasetState.contract.task}</dd></>}{lineageStatus === "loaded" && lineage && <><dt>{ui("Saved objects", "Сохранённые объекты")}</dt><dd>{lineage.nodes.length}</dd></>}</dl>{project.description && <p>{project.description}</p>}<details><summary>{ui("Project information", "Сведения о проекте")}</summary><p>{project.root}</p><code>{project.project_id}</code></details><Button view="outlined" onClick={() => { setResearchOpen(false); setActive("HISTORY"); }}>{ui("Open saved history", "Открыть историю проекта")}</Button></aside></div>
         </section>
       )}
     </AppShell>

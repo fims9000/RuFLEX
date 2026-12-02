@@ -1,0 +1,30 @@
+{
+  "base_zip_sha256": "a0a86c809d254cc7d0e84a2e78b9dd8ce7d4e375f8882d576b97a4524e68b513",
+  "base_file_count": 384,
+  "unchanged_before_manifest_regeneration": 380,
+  "modified_before_manifest_regeneration": [
+    "README.md",
+    "SOURCE_REVISION.json",
+    "START_HERE_RU.md",
+    "scripts/run_studio.sh"
+  ],
+  "added_before_comparison_report": [
+    "INSTALL.sh",
+    "LINUX_REPORT_RU.md",
+    "START.sh",
+    "evidence/linux/backend-tests.log",
+    "evidence/linux/backend-tests.xml",
+    "evidence/linux/install-preflight.log",
+    "evidence/linux/launcher-tests.log",
+    "evidence/linux/launcher-tests.xml",
+    "evidence/linux/node-tests.log",
+    "evidence/linux/node-types-tests.log",
+    "evidence/linux/smoke-launcher.log",
+    "evidence/linux/smoke_launcher.py",
+    "scripts/run_studio_linux.py",
+    "tests/test_studio_linux_launcher.py"
+  ],
+  "removed": [],
+  "product_paths_unchanged": true,
+  "lock_sha256": "83a0dd37eefb30667ff4477a8d27064b6326cf01c179b7d9a206f425ce2b0010"
+}

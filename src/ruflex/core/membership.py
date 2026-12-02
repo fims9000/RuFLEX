@@ -108,6 +108,73 @@ class GeneralizedBellMembershipSpec(MembershipFunctionSpec):
 
 
 @dataclass(frozen=True)
+class SigmoidMembershipSpec(MembershipFunctionSpec):
+    """Independent NumPy specification of the signed logistic membership."""
+
+    centers: tuple[float, ...]
+    slopes: tuple[float, ...]
+    working_range: tuple[float, float]
+
+    def __init__(
+        self,
+        centers: tuple[float, ...],
+        slopes: tuple[float, ...],
+        term_names: tuple[str, ...] | None = None,
+        *,
+        working_range: tuple[float, float],
+    ) -> None:
+        def real_array(values: tuple[float, ...]) -> np.ndarray:
+            raw = np.asarray(values)
+            if raw.dtype.kind not in "fiu":
+                raise ValueError("Sigmoid parameters must be real numbers.")
+            return np.asarray(values, dtype=np.float64)
+
+        c = real_array(centers)
+        a = real_array(slopes)
+        bounds = real_array(working_range)
+        if c.ndim != 1 or c.size == 0 or a.shape != c.shape:
+            raise ValueError("Sigmoid centers and slopes must be nonempty equal-length vectors.")
+        if not all(np.isfinite(v).all() for v in (c, a, bounds)):
+            raise ValueError("Sigmoid parameters and working range must be finite.")
+        if (bounds.shape != (2,) or not bounds[0] < bounds[1]
+                or not np.isfinite(float(bounds[1]) - float(bounds[0]))):
+            raise ValueError("Sigmoid working range must have two increasing finite endpoints and finite width.")
+        if isinstance(term_names, str):
+            raise ValueError("Sigmoid term_names must be a sequence of names, not a string.")
+        names = tuple(f"term_{i}" for i in range(c.size)) if term_names is None else tuple(term_names)
+        if (len(names) != c.size or any(not isinstance(n, str) or not n.strip() for n in names)
+                or len(set(names)) != len(names)):
+            raise ValueError("Sigmoid term names must be nonempty, unique and match the parameters.")
+        object.__setattr__(self, "kind", MembershipKind.SIGMOID)
+        object.__setattr__(self, "term_names", names)
+        object.__setattr__(self, "centers", tuple(c.tolist()))
+        object.__setattr__(self, "slopes", tuple(a.tolist()))
+        object.__setattr__(self, "working_range", tuple(bounds.tolist()))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind.value,
+            "version": 1,
+            "term_names": list(self.term_names),
+            "centers": list(self.centers),
+            "slopes": list(self.slopes),
+            "working_range": list(self.working_range),
+        }
+
+    def evaluate(self, values: np.ndarray) -> np.ndarray:
+        x = np.asarray(values, dtype=np.float64)
+        if x.ndim == 1:
+            x = x[:, None]
+        elif x.ndim != 2 or x.shape[1] != 1:
+            raise ValueError("Expected a vector or a single-column array.")
+        # The exponent is never positive, so saturation does not overflow exp.
+        with np.errstate(over="ignore", under="ignore"):
+            z = (x - np.asarray(self.centers)) * np.asarray(self.slopes)
+            t = np.exp(-np.abs(z))
+        return np.where(z >= 0, 1 / (1 + t), t / (1 + t))
+
+
+@dataclass(frozen=True)
 class TriangularMembershipSpec(MembershipFunctionSpec):
     left: tuple[float, ...]
     center: tuple[float, ...]
@@ -212,6 +279,13 @@ def membership_from_dict(config: dict[str, Any]) -> MembershipFunctionSpec:
             term_names=tuple(config.get("term_names", ())),
             min_width=config.get("min_width", 1e-3),
             min_slope=config.get("min_slope", 1e-2),
+        )
+    if kind is MembershipKind.SIGMOID:
+        if type(config.get("version")) is not int or config["version"] != 1:
+            raise ValueError("Unsupported Sigmoid specification version.")
+        return SigmoidMembershipSpec(
+            centers=tuple(config["centers"]), slopes=tuple(config["slopes"]),
+            term_names=config["term_names"], working_range=tuple(config["working_range"]),
         )
     if kind is MembershipKind.TRIANGULAR:
         return TriangularMembershipSpec(

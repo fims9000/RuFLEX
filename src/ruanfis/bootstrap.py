@@ -356,7 +356,15 @@ def initialize_decision_layer_from_samples(
             )
 
         design = torch.cat([torch.ones(local_inputs.size(0), 1), local_inputs], dim=1)
-        solution = torch.linalg.lstsq(design, regression_targets).solution
+        # Complementary Sigmoid concepts can produce rank-deficient or nearly
+        # dependent columns. The default CPU pivoted QR (gelsy) showed small
+        # same-seed variations in the Flat product audit. Use SVD least squares
+        # for this new membership family only, with the same design and target.
+        from .memberships import SigmoidMembership
+        if any(isinstance(variable.membership, SigmoidMembership) for variable in layer.variables):
+            solution = torch.linalg.lstsq(design, regression_targets, driver="gelsd").solution
+        else:
+            solution = torch.linalg.lstsq(design, regression_targets).solution
         solution = solution[: design.size(1)]
         bias = solution[0]
         weights = solution[1:]

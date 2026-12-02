@@ -20,7 +20,7 @@ export function PredictionDistribution({ run, evaluation, theme }: { run: Traini
   if (!rows.length) return null;
   const classification = run.task === "binary_classification";
   const { counts, plotted } = probabilityBins(rows);
-  return <section data-testid="prediction-distribution"><ChartSurface theme={theme}
+  return <section data-testid="prediction-distribution"><small className="property-description">VALIDATION · {run.model_kind} · {run.run_id} · {evaluation ? evaluation.evaluation_id : ui("saved preview", "сохранённый предпросмотр")}</small><ChartSurface theme={theme}
     title={classification ? ui("Probability distribution by true class", "Вероятности по известным классам") : ui("Actual and predicted values", "Фактические значения и прогноз")}
     option={classification ? {
       tooltip: { trigger: "axis" }, legend: { data: ["Класс 0", "Класс 1"] },

@@ -167,8 +167,9 @@ def test_explanation_job_persists_local_executor_lifecycle_and_reopens(tmp_path:
     reopened = client.post("/api/projects/open", json={"path": str(root), "read_only": False}).json()["session_id"]
     persisted = client.get(f"/api/projects/{reopened}/evidence/explanation-jobs")
     assert persisted.status_code == 200
-    assert persisted.json()[0]["job_id"] == job["job_id"]
-    assert persisted.json()[0]["output"] == job["output"]
+    by_id = {item["job_id"]: item for item in persisted.json()}
+    assert by_id[job["job_id"]]["output"] == job["output"]
+    assert by_id[check_job["job_id"]]["output"] == check_job["output"]
     assert client.get(f"/api/projects/{reopened}/integrity").json()["status"] == "PASS"
 
     check_job_path = root / "jobs" / f"{check_job['job_id']}.json"
@@ -488,6 +489,9 @@ def test_anfis_gradient_explainers_are_posthoc_train_referenced_and_checkable(tm
         assert explanation["epistemic_category"] == "POST-HOC ATTRIBUTION"
         assert explanation["base_value"] is not None
         assert explanation["completeness_error"] is not None
+        assert explanation["completeness_error"] == abs(
+            explanation["prediction"] - (explanation["base_value"] + sum(item["attribution"] for item in explanation["attributions"]))
+        )
         assert explanation["generation_parameters"]
         assert len(explanation["attributions"]) == len(run["feature_columns"])
         checked = client.post(
@@ -496,6 +500,8 @@ def test_anfis_gradient_explainers_are_posthoc_train_referenced_and_checkable(tm
         )
         assert checked.status_code == 201, checked.text
         assert checked.json()["status"] in {"PASSED_AVAILABLE_CHECKS", "WARNING"}
+    integrity = inspect_project_integrity(root)
+    assert integrity.status == "PASS", integrity.issues
 
 
 def test_permutation_shap_uses_train_background_and_persists_additivity_evidence(tmp_path: Path) -> None:
@@ -1052,3 +1058,92 @@ def test_verification_bundle_rejects_rechecksummed_comparison_metrics(tmp_path: 
         or ("Invalid AnalysisComparison evidence" in error and "candidate suggestion" in error)
         for error in validation.errors
     )
+
+
+@pytest.mark.parametrize("fault, issue_code", [
+    ("model_receipt", "MODEL_ARTIFACT_INVALID"),
+    ("preprocessing_blob", "PREPROCESSING_ARTIFACT_INVALID"),
+])
+def test_verification_bundle_rejects_live_referenced_artifact_damage(tmp_path: Path, fault: str, issue_code: str) -> None:
+    """A historical PASS cannot authorize a new export of damaged live evidence."""
+    from ruflex.application.artifacts import ArtifactRef, ArtifactStore
+
+    with TestClient(app) as client:
+        root = tmp_path / "bundle-live-integrity"
+        session_id = _project_with_data(client, root)
+        run = _train(client, session_id, "logistic_regression")
+        request = {"session_id": session_id}
+        endpoint = "/api/projects/evidence/verification-bundles"
+        integrity_endpoint = f"/api/projects/{session_id}/integrity"
+
+        def integrity_gate(case):
+            return next(gate["status"] for gate in case["gates"] if gate["key"] == "project_integrity")
+
+        def export_state():
+            return {p.relative_to(root).as_posix(): p.read_bytes()
+                    for directory in (root / "exports", root / "evidence" / "verification-bundles")
+                    for p in directory.rglob("*") if p.is_file()}
+
+        assert client.get(integrity_endpoint).json()["status"] == "PASS"
+        prior = client.post("/api/projects/evidence/assurance-cases", json=request)
+        assert prior.status_code == 201 and integrity_gate(prior.json()) == "PASS"
+        clean = client.post(endpoint, json=request)
+        assert clean.status_code == 201, clean.text
+        previous = export_state()
+        assert previous
+        if fault == "model_receipt":
+            digest = run["model_artifact_sha256"]
+            path = root / "objects" / "artifacts" / f"{digest}.json"
+        else:
+            digest = run["preprocessing_artifact_sha256"]
+            path = root / "artifacts" / "sha256" / digest[:2] / digest
+        original = path.read_bytes()
+        store = ArtifactStore(root)
+        ref = ArtifactRef(sha256=digest)
+        assert store.verify(ref).valid
+        try:
+            if fault == "model_receipt":
+                receipt = json.loads(original)
+                receipt["size_bytes"] += 1
+                path.write_text(json.dumps(receipt), encoding="utf-8")
+            else:
+                path.unlink()
+            store.rebuild_index()
+            assert not store.verify(ref).valid
+            report = client.get(integrity_endpoint).json()
+            assert report["status"] == "FAIL"
+            assert any(issue["code"] == issue_code and issue["status"] == "FAIL" for issue in report["issues"])
+            rejected = client.post(endpoint, json=request)
+            assert rejected.status_code == 422, rejected.text
+            assert "current project integrity is FAIL" in rejected.json()["detail"]
+            assert export_state() == previous
+            # The actual asynchronous route uses the same export service.
+            started = client.post("/api/projects/evidence/verification-bundle-jobs", json=request)
+            assert started.status_code == 202, started.text
+            job = started.json()
+            for _ in range(100):
+                job = client.get(f"/api/projects/{session_id}/evidence/explanation-jobs/{job['job_id']}").json()
+                if job["status"] not in {"queued", "running"}:
+                    break
+                time.sleep(0.02)
+            assert job["status"] == "failed", job
+            assert "current project integrity is FAIL" in job["error"]
+            assert not job.get("output") and export_state() == previous
+            fresh = client.post("/api/projects/evidence/assurance-cases", json=request)
+            assert fresh.status_code == 201 and integrity_gate(fresh.json()) == "FAIL"
+            assert client.post(endpoint, json=request).status_code == 422
+            assert export_state() == previous
+            # Previously written immutable declarative archives remain historical.
+            historical = client.get(f"/api/projects/{session_id}/evidence/verification-bundles/{clean.json()['bundle_id']}/download")
+            assert historical.status_code == 200 and historical.content == Path(clean.json()["path"]).read_bytes()
+        finally:
+            path.write_bytes(original)
+            store.rebuild_index()
+        assert store.verify(ref).valid
+        assert client.get(integrity_endpoint).json()["status"] == "PASS"
+        rebuilt = client.post("/api/projects/evidence/assurance-cases", json=request)
+        assert rebuilt.status_code == 201 and integrity_gate(rebuilt.json()) == "PASS"
+        recovered = client.post(endpoint, json=request)
+        assert recovered.status_code == 201, recovered.text
+        assert recovered.json()["bundle_id"] != clean.json()["bundle_id"]
+        assert client.post("/api/projects/close", json=request).status_code == 204

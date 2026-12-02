@@ -252,7 +252,7 @@ class RuFLEXModel(ABC):
     def _to_backend_config(self, backend: Any):
         raise NotImplementedError
 
-    def fit(self, split: DataSplit, training_config: ModelTrainingConfig) -> TrainingSummary:
+    def fit(self, split: DataSplit, training_config: ModelTrainingConfig, *, observer=None) -> TrainingSummary:
         backend = import_ruanfis_backend()
         train_inputs = torch.as_tensor(split.train_features, dtype=torch.float32)
         train_targets = torch.as_tensor(split.train_targets, dtype=torch.float32)
@@ -348,6 +348,8 @@ class RuFLEXModel(ABC):
             model = getattr(backend, self.plain_builder_name)(backend_config, sample_inputs=train_inputs)
             source = "plain_build_plus_finetuning"
 
+        if observer is not None:
+            observer("before", model, train_inputs)
         trainer = backend.FuzzyTrainer(model, training_config.fine_tuning.to_backend(backend, training_config.task_type))
         epoch_zero_train = trainer.evaluate(train_inputs, train_targets)
         epoch_zero_validation = (
@@ -362,6 +364,8 @@ class RuFLEXModel(ABC):
             validation_targets=validation_targets,
         )
         self.backend_model = model
+        if observer is not None:
+            observer("after", model, train_inputs)
         self.training_summary = TrainingSummary.from_backend_training_result(training_result, source=source).with_epoch_zero(
             train_loss=epoch_zero_train.loss,
             train_metrics=epoch_zero_train.metrics,

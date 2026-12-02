@@ -5,6 +5,7 @@ import { App } from "./app/App";
 import { StudioTheme } from "./design/tokens";
 import { uiLanguage } from "./design/language";
 import "./styles.css";
+import "./design/mint-workspaces.css";
 
 const initialTheme: StudioTheme = localStorage.getItem("ruflex.theme") === "dark" ? "dark" : "light";
 document.documentElement.dataset.ruflexTheme = initialTheme;

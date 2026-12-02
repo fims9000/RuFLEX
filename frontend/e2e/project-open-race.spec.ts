@@ -36,7 +36,8 @@ test("project open is serialized before switching to another project", async ({ 
   await page.getByLabel("Project path").fill(firstPath);
   await page.getByRole("button", { name: "Open project", exact: true }).click();
   await firstOpenStarted;
-  await expect(page.getByRole("button", { name: "Opening project…", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Open project", exact: true })).toContainText("Opening project…");
+  await expect(page.getByRole("button", { name: "Open project", exact: true })).toBeDisabled();
   expect(secondOpenRequests).toBe(0);
 
   try {

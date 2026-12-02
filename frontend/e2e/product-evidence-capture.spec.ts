@@ -1,3 +1,4 @@
+import { setPanel } from "./helpers/workspacePanels";
 import { expect, test } from "@playwright/test";
 import { openTrainingSettings } from "./helpers/trainingSettings";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -46,6 +47,7 @@ test("PRODUCT-EVIDENCE captures the frozen V1 Studio route from persisted object
   await page.getByLabel("Project path").fill(path);
   await page.getByLabel("Project name").fill("Product V1 evidence demonstration");
   await page.getByRole("button", { name: "Create project", exact: true }).click();
+  await page.getByRole("button", { name: "Show project explorer", exact: true }).click();
   await expect(page.locator(".project-object-tree")).toBeVisible();
 
   await page.getByRole("navigation", { name: "Workbench navigation" }).getByTitle("DATA").click();
@@ -72,7 +74,9 @@ test("PRODUCT-EVIDENCE captures the frozen V1 Studio route from persisted object
 
   await page.getByRole("button", { name: "New FIS from dataset" }).click();
   await page.getByRole("button", { name: "Create FIS from dataset", exact: true }).click();
-  await expect(page.getByText("CANONICAL FUZZY DESIGNER", { exact: true })).toBeVisible();
+  await expect(page.locator(".fis-workspace")).toBeVisible();
+  await expect(page.getByLabel("FIS family")).toBeVisible();
+  await expect(page.locator(".fis-workspace").getByText(/· executable model/)).toBeVisible();
   await capture(page, screenshots, "03_fis_designer.png");
   await page.getByLabel("FIS family").selectOption("sugeno");
   await page.getByRole("button", { name: "Save FIS", exact: true }).click();
@@ -332,7 +336,8 @@ test("PRODUCT-EVIDENCE captures the frozen V1 Studio route from persisted object
 
   // The FIS is a persisted model revision. Open its actual workbench and run
   // the train-only expert correction; no final-test rows are used by this action.
-  await page.getByRole("button", { name: /Risk FIS|FIS/ }).first().click();
+  await setPanel(page, "explorer");
+  await page.locator(".project-object-tree").getByRole("button", { name: /Risk FIS.*sugeno/ }).click();
   await expect(page.getByText("EXPERT CORRECTION", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Refit unlocked consequents on TRAIN", exact: true }).click();
   await expect(page.getByText(/Last correction:/)).toBeVisible({ timeout: 20_000 });
@@ -605,10 +610,26 @@ test("PRODUCT-EVIDENCE captures the frozen V1 Studio route from persisted object
   await expect(page.getByRole("button", { name: "Generate explanation", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Retry saved revision comparison", exact: true }).click();
   await expect(page.getByTestId("behavior-revision-comparison")).toContainText(persistedBehaviorComparison.transition.replaceAll("_", " "));
+  const restoredJobsResponse = page.waitForResponse(response => response.request().method() === "GET" && response.url().endsWith("/evidence/explanation-jobs"));
   await page.getByRole("button", { name: "Retry saved explanation job", exact: true }).click();
+  const restoredJobs = await restoredJobsResponse;
+  expect(restoredJobs.ok()).toBeTruthy();
+  const jobs = await restoredJobs.json() as { job_id: string; kind: string; status: string; request: { run_id: string; sample: Record<string, number>; method: string }; output: { explanation_id: string } }[];
   await expect(page.getByTestId("explanation-job-hydration-error")).toHaveCount(0);
-  await expect(page.getByTestId("explanation-job")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Generate explanation", exact: true })).toBeEnabled();
+  const savedJob = page.getByTestId("explanation-job");
+  await expect(savedJob).toHaveAttribute("data-state", "succeeded");
+  const restoredJob = jobs.find(job => job.job_id === jobs[0]?.job_id);
+  expect(restoredJob).toBeDefined();
+  expect(restoredJob!.kind).toBe("explanation_generation");
+  expect(restoredJob!.status).toBe("succeeded");
+  await expect(savedJob).toHaveAttribute("data-job-id", restoredJob!.job_id);
+  const latestExplanationResponse = await page.request.get(restoredJobs.url().replace(/explanation-jobs$/, "explanations/latest"));
+  expect(latestExplanationResponse.ok()).toBeTruthy();
+  expect((await latestExplanationResponse.json()).explanation_id).not.toBe(restoredJob!.output.explanation_id);
+  // The newer direct explanation and the last asynchronous job are different objects.
+  // Verify the deliberate duplicate-write protection, then recover the exact saved output.
+  await expect(page.getByTestId("explanation-job-resume")).toContainText("Recover the saved job result.");
+  await expect(page.getByRole("button", { name: "Generate explanation", exact: true })).toBeDisabled();
   await expect(page.getByTestId("behavior-results-hydration-error")).toContainText("Temporary BehaviorSpec results read failure");
   await expect(page.getByRole("button", { name: "Compare revisions", exact: true })).toBeDisabled();
   await expect(page.getByTestId("persisted-explanations-hydration-error")).toContainText("Temporary saved explanations read failure");
@@ -618,6 +639,7 @@ test("PRODUCT-EVIDENCE captures the frozen V1 Studio route from persisted object
   await page.getByRole("button", { name: "Retry saved explanations", exact: true }).click();
   await expect(page.getByTestId("persisted-explanations-hydration-error")).toHaveCount(0);
   expect(await page.locator('.comparison-choice input[type="checkbox"]').count()).toBeGreaterThanOrEqual(4);
+  // Recovery reloads the explanation inventory, so first verify the independent inventory retry above.
   let generationPostCount = 0;
   let failFirstJobStatusRead = true;
   const resumedJobStatusUrls: string[] = [];
@@ -625,6 +647,17 @@ test("PRODUCT-EVIDENCE captures the frozen V1 Studio route from persisted object
     if (route.request().method() === "POST") generationPostCount += 1;
     await route.continue();
   });
+  const restoredOutputResponse = page.waitForResponse(response => response.request().method() === "GET" && response.url().endsWith(`/evidence/explanations/${restoredJob!.output.explanation_id}`));
+  await page.getByRole("button", { name: "Recover saved job result", exact: true }).click();
+  const restoredOutput = await restoredOutputResponse;
+  expect(restoredOutput.ok()).toBeTruthy();
+  const restoredExplanation = await restoredOutput.json();
+  expect(restoredExplanation).toMatchObject({ explanation_id: restoredJob!.output.explanation_id, run_id: restoredJob!.request.run_id, sample: restoredJob!.request.sample });
+  expect(restoredExplanation.explainer_key ?? restoredExplanation.family).toBe(restoredJob!.request.method);
+  await expect(page.getByTestId("explanation-job-resume")).toHaveCount(0);
+  await expect(savedJob).toHaveAttribute("data-job-id", restoredJob!.job_id);
+  await expect(page.getByRole("button", { name: "Generate explanation", exact: true })).toBeEnabled();
+  expect(generationPostCount).toBe(0);
   await page.route("**/api/projects/*/evidence/explanation-jobs/*", async (route) => {
     if (route.request().method() !== "GET") return route.continue();
     resumedJobStatusUrls.push(route.request().url());
@@ -643,7 +676,8 @@ test("PRODUCT-EVIDENCE captures the frozen V1 Studio route from persisted object
   await expect(page.getByTestId("explanation-job-resume")).toContainText("Temporary ExplanationJob status read failure");
   await expect(page.getByRole("button", { name: "Generate explanation", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Resume saved job", exact: true }).click();
-  await expect(page.getByTestId("explanation-job")).toContainText("SUCCEEDED");
+  await expect(page.getByTestId("explanation-job")).toHaveAttribute("data-state", "succeeded");
+  await expect(page.getByTestId("explanation-job").locator(".status-badge.status-success")).toHaveText("●Explanation saved");
   await expect(page.getByTestId("explanation-job-resume")).toHaveCount(0);
   expect(generationPostCount).toBe(1);
   expect(resumedJobStatusUrls.length).toBeGreaterThanOrEqual(2);
@@ -663,8 +697,8 @@ test("PRODUCT-EVIDENCE captures the frozen V1 Studio route from persisted object
   await expect(page.getByText(/Last correction:/)).toBeVisible();
   // The Lineage screen is reached through the restored real project view.
   await page.getByRole("button", { name: "P", exact: true }).click();
-  await expect(page.getByText("PROJECT LINEAGE", { exact: true })).toBeVisible();
-  await capture(page, screenshots, "15_lineage.png", page.getByText("PROJECT LINEAGE", { exact: true }));
+  await expect(page.getByRole("heading", { name: "Persisted provenance graph", exact: true })).toBeVisible();
+  await capture(page, screenshots, "15_lineage.png", page.getByRole("heading", { name: "Persisted provenance graph", exact: true }));
   let bundleReadFailed = false;
   await page.route(`**/api/projects/*/evidence/verification-bundles/*`, async (route) => {
     if (!bundleReadFailed) {

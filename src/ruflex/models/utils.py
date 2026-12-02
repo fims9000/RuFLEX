@@ -39,9 +39,14 @@ def to_backend_variable(backend: Any, variable: VariableSpec):
             min_width=membership.min_width,
             min_slope=membership.min_slope,
         )
+    elif membership.kind is MembershipKind.SIGMOID:
+        backend_membership = backend.SigmoidMembership(
+            centers=membership.centers, slopes=membership.slopes,
+            term_names=membership.term_names, working_range=membership.working_range,
+        )
     else:
         raise ValueError(
-            "The current differentiable backend supports only Gaussian and generalized bell "
+            "The current differentiable backend supports Gaussian, generalized bell and Sigmoid "
             "memberships. Triangular and trapezoidal terms are available in the RuFLEX core "
             "for serialization and visualization, but are not yet mapped to ruanfis."
         )

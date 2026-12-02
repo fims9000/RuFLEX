@@ -29,7 +29,7 @@ test("accessibility baseline covers the primary Studio workspaces", async ({ pag
   await expect(navigation.getByRole("button", { name: "P", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(navigation.getByRole("button", { name: "P", exact: true }).locator(".rail-label")).toHaveText("Project");
   await expect(navigation.getByRole("button", { name: "A", exact: true })).not.toHaveAttribute("aria-current");
-  for (const [section, label] of [["PROJECT", "Project"], ["MODELS", "Models"], ["STUDIES", "Studies"], ["ANALYSES", "Analyses"], ["EVIDENCE", "Evidence"]]) {
+  for (const [section, label] of [["PROJECT", "Project"], ["MODELS", "Models"], ["STUDIES", "Training"], ["ANALYSES", "Analysis"], ["EVIDENCE", "Evidence"]]) {
     await expect(navigation.getByTitle(section).locator(".rail-label")).toHaveText(label);
     await expect(navigation.getByTitle(section).locator(".rail-label")).toBeVisible();
   }
@@ -41,7 +41,8 @@ test("accessibility baseline covers the primary Studio workspaces", async ({ pag
   await page.getByRole("button", { name: "Confirm dataset contract", exact: true }).click();
 
   await page.getByTitle("STUDIES").click();
-  await expect(page.getByText("REAL TRAINING ENGINE", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Train a model revision", exact: true })).toBeVisible();
+  await expect(page.getByText("Canonical train-only preprocessing · held-out test remains locked.", { exact: true })).toBeVisible();
   await page.getByTestId("model-capability-details").locator("summary").click();
   await expect(page.getByRole("region", { name: "Model adapter capabilities table" })).toHaveAttribute("tabindex", "0");
   await assertBaseline(page, "Training and Stability Lab");

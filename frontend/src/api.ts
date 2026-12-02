@@ -190,6 +190,8 @@ export type ProductErrorCode =
   | "POLICY_FROZEN"
   | "TEST_ALREADY_OPENED"
   | "CAPABILITY_UNAVAILABLE"
+  | "PROJECT_BUSY"
+  | "ALPHA_SCOPE"
   | "PROJECT_READ_ONLY"
   | "RESOURCE_NOT_FOUND"
   | "VALIDATION_FAILED"
@@ -249,8 +251,8 @@ async function requestText(path: string): Promise<string> {
   return response.text();
 }
 
-async function requestBlob(path: string): Promise<Blob> {
-  const response = await fetch(`${apiBase}${path}`);
+async function requestBlob(path: string, body?: unknown): Promise<Blob> {
+  const response = await fetch(`${apiBase}${path}`, body === undefined ? undefined : {method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(body)});
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
     throw productApiError(response.status, payload);
@@ -258,7 +260,33 @@ async function requestBlob(path: string): Promise<Blob> {
   return response.blob();
 }
 
+export type ExternalPredictionSummary = { artifact_sha256: string; prediction_id: string; created_at: string; run_id: string; model_kind: string; input_filename: string; row_count: number };
+export type ExternalPredictionReceipt = { artifact_sha256: string; result: {
+  prediction_id: string; purpose: "EXTERNAL_PREDICTION"; run_id: string; model_kind: string; task: "regression" | "binary_classification";
+  adapter_identity: string; model_artifact_sha256: string; preprocessing_artifact_sha256: string;
+  input_sha256: string; input_filename: string; row_count: number; has_target: boolean; labelled_count: number;
+  metrics: Record<string, number>; missing_feature_counts: Record<string, number>; unknown_category_counts: Record<string, number>;
+  rows: Array<{row: number; prediction: number; probability: number | null; truth: number | null}>;
+  scientific_note: string;
+}};
+
 export const studioApi = {
+  runExternalPrediction: (sessionId: string, runId: string, filename: string, contentBase64: string) => request<ExternalPredictionReceipt>("/api/projects/external-predictions", {session_id: sessionId, run_id: runId, filename, content_base64: contentBase64, external_data_confirmed: true}),
+  listExternalPredictions: (sessionId: string) => request<ExternalPredictionSummary[]>(`/api/projects/${sessionId}/external-predictions`),
+  getExternalPrediction: (sessionId: string, digest: string) => request<ExternalPredictionReceipt>(`/api/projects/${sessionId}/external-predictions/${digest}`),
+  downloadExternalPrediction: (sessionId: string, digest: string) => requestBlob(`/api/projects/${sessionId}/external-predictions/${digest}/csv`),
+  listResearch: (sessionId: string) => request<ResearchJob[]>(`/api/projects/${sessionId}/research/plans`),
+  saveResearch: (sessionId: string, plan: ResearchPlan) => request<ResearchJob>("/api/projects/research/plans", {session_id: sessionId, plan}),
+  researchView: (sessionId: string, id: string) => request<ResearchView>(`/api/projects/${sessionId}/research/plans/${id}`),
+  startResearch: (sessionId: string, id: string) => request<ResearchJob>("/api/projects/research/start", {session_id: sessionId, experiment_id: id}),
+  finalResearch: (sessionId: string, id: string) => request<ResearchJob>("/api/projects/research/final-test", {session_id: sessionId, experiment_id: id, confirmed: true}),
+  researchCell: (sessionId: string, id: string, cell: string) => request<ResearchDetail>(`/api/projects/${sessionId}/research/plans/${id}/cells/${encodeURIComponent(cell)}`),
+  researchFnf: (sessionId: string, id: string, cell: string) => request<ResearchFNF>(`/api/projects/${sessionId}/research/plans/${id}/cells/${encodeURIComponent(cell)}/fnf`),
+  researchDeepInspection: (sessionId: string, id: string, cell: string, row: number) => request<ResearchDeepInspection>(`/api/projects/${sessionId}/research/plans/${id}/cells/${encodeURIComponent(cell)}/deep-inspection?source_row=${row}`),
+  saveResearchDeepInspection: (sessionId: string, id: string, cell: string, row: number) => request<ResearchDeepInspection>("/api/projects/research/deep-inspection", {session_id: sessionId, experiment_id: id, cell, source_row: row}),
+  researchExplanations: (sessionId: string, id: string, cell: string) => request<ResearchExplanation[]>(`/api/projects/${sessionId}/research/plans/${id}/cells/${encodeURIComponent(cell)}/explanations`),
+  explainResearch: (sessionId: string, id: string, cell: string, row: number, method: string) => request<ResearchExplanation>("/api/projects/research/explain", {session_id: sessionId, experiment_id: id, cell, source_row: row, method}),
+  exportResearch: (sessionId: string, id: string) => requestBlob("/api/projects/research/export", {session_id: sessionId, experiment_id: id}),
   health: () => request<{ status: string }>("/api/health"),
   getModelCatalog: () => request<ModelCatalogEntry[]>("/api/model-catalog"),
   getModels: () => request<ModelCapabilityContract[]>("/api/models"),
@@ -387,6 +415,8 @@ export const studioApi = {
     ),
   getDatasetState: (sessionId: string) =>
     request<DatasetState>(`/api/projects/${sessionId}/dataset`),
+  getTrainDatasetStatistics: (sessionId: string, kind: "split_id" | "run_id", id: string) =>
+    request<TrainDatasetStatistics>(`/api/projects/${sessionId}/dataset/statistics?${kind}=${encodeURIComponent(id)}`),
   getDatasetFeatureRange: (sessionId: string, featureName: string) =>
     request<{ minimum: number; maximum: number }>(
       `/api/projects/${sessionId}/dataset/features/${encodeURIComponent(featureName)}/range`,
@@ -474,6 +504,7 @@ export const studioApi = {
       split_contract_id?: string | null;
       rigor_profile?: "EXPLORATORY" | "CONFIRMATORY" | "HIGH_ASSURANCE_LIKE";
       normalization?: "none" | "standard" | "minmax";
+      membership_kind?: "gaussian" | "sigmoid";
       max_epochs: number;
       learning_rate: number;
       batch_size: number;
@@ -505,6 +536,7 @@ export const studioApi = {
     request<TrainingRun[]>(`/api/projects/${sessionId}/training/runs`),
   getTrainingRun: (sessionId: string, runId: string) =>
     request<TrainingRun>(`/api/projects/${sessionId}/training/runs/${runId}`),
+  trainingFnf: (sessionId: string, runId: string) => request<ResearchFNF>(`/api/projects/${sessionId}/training/runs/${runId}/fnf`),
   getTrainingRunCapabilities: (sessionId: string, runId: string) =>
     request<RunCapabilityNegotiation>(`/api/projects/${sessionId}/training/runs/${runId}/capabilities`),
   createTreePath: (sessionId: string, runId: string, sample: Record<string, number>) =>
@@ -529,8 +561,8 @@ export const studioApi = {
     request<ExplanationContract>(`/api/projects/${sessionId}/evidence/explanations/latest`),
   getExplanation: (sessionId: string, explanationId: string) =>
     request<ExplanationContract>(`/api/projects/${sessionId}/evidence/explanations/${explanationId}`),
-  checkExplanation: (sessionId: string, explanationId: string) =>
-    request<ExplanationCheck>("/api/projects/evidence/explanation-checks", { session_id: sessionId, explanation_id: explanationId }),
+  checkExplanation: (sessionId: string, explanationId: string, validatorKey = "native_explanation_validator") =>
+    request<ExplanationCheck>("/api/projects/evidence/explanation-checks", { session_id: sessionId, explanation_id: explanationId, validator_key: validatorKey }),
   startExplanationCheckJob: (sessionId: string, explanationId: string, validatorKey = "native_explanation_validator", executionBackendKey = "local_executor") =>
     request<ProductJob>("/api/projects/evidence/explanation-check-jobs", { session_id: sessionId, explanation_id: explanationId, validator_key: validatorKey, execution_backend_key: executionBackendKey }),
   getLatestExplanationCheck: (sessionId: string) =>
@@ -605,6 +637,7 @@ export const studioApi = {
       training_seed?: number | null;
       selection_metric: string;
       normalization?: "none" | "standard" | "minmax";
+      membership_kind?: "gaussian" | "sigmoid";
       max_epochs: number;
       learning_rate: number;
       batch_size: number;
@@ -628,7 +661,7 @@ export const studioApi = {
   getRuntimeBackends: () => request<ExecutionBackendDescriptor[]>("/api/runtime/backends"),
   getRuntimeExplainers: () => request<RuntimeExplainerDescriptor[]>("/api/runtime/explainers"),
   getRuntimeValidators: () => request<RuntimeValidatorDescriptor[]>("/api/runtime/validators"),
-  startStudyJob: (sessionId: string, config: { client_request_id?: string; name: string; model_kind: string; adapter_key?: string | null; seeds: number[]; randomness_protocol?: "LEGACY_COMBINED" | "TRAINING_VARIABILITY" | "SPLIT_VARIABILITY" | "COMBINED_VARIABILITY"; split_seed?: number | null; training_seed?: number | null; split_contract_id?: string | null; execution_backend_key?: string; selection_metric: string; normalization?: "none" | "standard" | "minmax"; max_epochs: number; learning_rate: number; batch_size: number; patience: number | null; validation_fraction: number; test_fraction: number; max_rules: number; n_estimators?: number; max_depth?: number | null; hidden_units?: number }) =>
+  startStudyJob: (sessionId: string, config: { client_request_id?: string; name: string; model_kind: string; adapter_key?: string | null; seeds: number[]; randomness_protocol?: "LEGACY_COMBINED" | "TRAINING_VARIABILITY" | "SPLIT_VARIABILITY" | "COMBINED_VARIABILITY"; split_seed?: number | null; training_seed?: number | null; split_contract_id?: string | null; execution_backend_key?: string; selection_metric: string; normalization?: "none" | "standard" | "minmax"; membership_kind?: "gaussian" | "sigmoid"; max_epochs: number; learning_rate: number; batch_size: number; patience: number | null; validation_fraction: number; test_fraction: number; max_rules: number; n_estimators?: number; max_depth?: number | null; hidden_units?: number }) =>
     request<StudyJob>("/api/projects/training/study-jobs", { session_id: sessionId, ...config }),
   getStudyJob: (sessionId: string, jobId: string) =>
     request<StudyJob>(`/api/projects/${sessionId}/training/study-jobs/${jobId}`),
@@ -708,6 +741,16 @@ export const studioApi = {
     request<SliceAnalysis>(`/api/projects/${sessionId}/analyses/slices/latest`),
   getSliceAnalysis: (sessionId: string, analysisId: string) =>
     request<SliceAnalysis>(`/api/projects/${sessionId}/analyses/slices/${analysisId}`),
+};
+
+export type TrainDatasetStatistics = {
+  scope: "TRAIN";
+  dataset_fingerprint: string; dataset_artifact_sha256: string; split_identity: string;
+  split_id: string | null; run_id: string | null; train_identity_hash: string; row_count: number;
+  features: Array<{ name: string; dtype: string; numeric: boolean; missing_count: number; nonfinite_count: number;
+    observed_count: number; unique_count: number; mean: number | null; std: number | null;
+    minimum: number | null; q1: number | null; median: number | null; q3: number | null; maximum: number | null }>;
+  numeric_columns: string[]; correlation: Array<Array<number | null>>; pair_counts: number[][];
 };
 
 export type DatasetState = {
@@ -1044,6 +1087,7 @@ export type TreePathEvidence = {
 };
 
 export type ExplanationContract = {
+  explainer_key?: string | null;
   schema_version: number;
   explanation_id: string;
   created_at: string;
@@ -1085,6 +1129,7 @@ export type ExplanationCheck = {
   explanation_id: string;
   run_id: string;
   status: "PASSED_AVAILABLE_CHECKS" | "WARNING" | "FAILED";
+  validator_key?: string | null;
   checks: Array<{ name: string; category: "provenance_identity" | "replay_integrity" | "quantitative_quality" | "claim_boundary"; validator_key: string; applicability: "APPLICABLE" | "NOT_APPLICABLE" | "NOT_AVAILABLE"; status: "PASS" | "WARN" | "FAIL" | "N/A"; detail: string }>;
   scientific_note: string;
 };
@@ -1337,3 +1382,17 @@ export type TrainingRun = {
   evaluation_split: "validation";
   scientific_note: string;
 };
+
+export type ResearchKind = "linear_regression" | "decision_tree" | "random_forest" | "gradient_boosting" | "flat_neuro_fuzzy" | "mlp" | "deep_fuzzy_feature_learning";
+export type DeepDecisionMode = "final_only" | "all_stages" | "raw_and_final" | "raw_and_all_stages";
+export type ResearchVariant = {membership_kind?: "gaussian" | "sigmoid"; name: string; model_kind: ResearchKind; seeds: number[]; adapter_key?: string | null; adapter_version?: string | null; max_depth: number | null; n_estimators: number; learning_rate: number; max_epochs: number; batch_size: number; patience: number; hidden_units: number; max_rules: number; rule_generation_mode: "prototype" | "prototype_coverage"; hidden_stages?: number; group_size?: number; concepts_per_block?: number; max_rule_arity?: number; decision_input_mode?: DeepDecisionMode};
+export type ResearchPlan = {name: string; split_id: string; normalization: "standard" | "minmax" | "none"; variants: ResearchVariant[]};
+export type ResearchJob = Omit<ProductJob, "request"> & {request: {plan: ResearchPlan; dataset: DatasetState["contract"]; split_identity: string; split_counts: Record<string,number>; split_family: string; split_seed: number; group_column: string | null}};
+export type ResearchCell = {key: string; variant_index: number; name: string; model_kind: ResearchKind; seed: number; status: string; error: string | null; test_error: string | null; run_id: string | null; evaluation_id: string | null; final_test_id: string | null; validation_metrics?: Record<string,number>; test_metrics?: Record<string,number> | null; runtime_seconds?: number; model_artifact_sha256?: string};
+export type ResearchView = {job: ResearchJob; validation_result_status?: string; cells: ResearchCell[]; families: Array<{name: string; role: "VALIDATION"|"TEST"; count: number; planned: number; complete: boolean; mean: Record<string,number>; sd: Record<string,number|null>}>; active: boolean; interrupted: boolean};
+export type ResearchGroup = {group: string; count: number; mae: number; mse: number; rmse: number};
+export type ResearchDetail = {run: TrainingRun; validation: AnalysisEvaluation|null; test: FinalTestEvaluation|null; validation_groups: ResearchGroup[]; validation_equal_group_rmse: number|null; test_groups: ResearchGroup[]; test_equal_group_rmse: number|null; deep_inspection?: ResearchDeepInspection | null};
+export type ResearchFNF = {membership_kind?: "gaussian" | "sigmoid"; sigmoid_diagnostics?: unknown; run_id: string; model_artifact_sha256: string; role: "VALIDATION"; row_count: number; rule_generation_mode: string; layers: Array<{name: string; role: string; variables: Array<{name: string; terms: string[]; kind: string; centers?: number[]; spreads?: number[]; widths?: number[]; slopes?: number[]; working_range?: number[]}>; covered: string[]; missing: string[]; rule_count: number; output_names: string[]; rules: Array<{index: number; name: string; antecedents: Array<{variable: string; term: string}>; gate_probability: number; consequent: Record<string,unknown>; mean_normalized_weight: number; mean_raw_weight: number; max_normalized_weight: number; dominant_count: number; low_activity: boolean}>}>; trained_config: Record<string,unknown>; scientific_note: string};
+export type DeepLayer = Omit<ResearchFNF["layers"][number], "variables" | "rules"> & {stage_name: string; input_indices: number[]; selected_inputs: number[]; selected_outputs: number[]; variables: Array<ResearchFNF["layers"][number]["variables"][number] & {selected_memberships: number[]}>; rules: Array<ResearchFNF["layers"][number]["rules"][number] & {selected_raw_weight: number; selected_normalized_weight: number; selected_rule_output: number[]; selected_weighted_output: number[]}>};
+export type ResearchDeepInspection = Omit<ResearchFNF, "layers"> & {schema: string; evaluation_id: string; preprocessing_artifact_sha256: string; source_row: number; row_identity: string; prediction: number; saved_prediction: number; target: number; decision_input_mode: DeepDecisionMode; raw_feature_names: string[]; z0: number[]; validation_row_count: number; activity_source_rows: number[]; layers: DeepLayer[]};
+export type ResearchExplanation = {explanation: ExplanationContract; check: ExplanationCheck|null; check_error: string|null; source_row: number};

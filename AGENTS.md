@@ -16,7 +16,7 @@ the historical repository skill names are not present in this checkout.
 
 ## Execution mode
 - one ACTIVE module/slice at a time;
-- after VERIFIED module, persist receipt/state, start fresh context and auto-advance to the next dependency-ready module;
+- after VERIFIED module, persist receipt/state and advance only within the currently authorized scope; at a manager-defined acceptance boundary, stop for review;
 - do not ask for confirmation after routine module completion;
 - do not batch the whole roadmap into one giant patch;
 - if the environment ends, persist exact resume state.
@@ -42,7 +42,7 @@ Register new `data-ruflex-action` IDs in `frontend/e2e/action-inventory.json` wi
 For portable evidence references, test valid, missing and mismatched bindings; parsing a bundled object is not enough unless its identity is indexed.
 
 ## Git/outward actions
-Local reversible work is autonomous. No push/merge/release/destructive migration/external upload/publication without explicit authorization.
+Local reversible work is autonomous within the currently approved scope. No push/merge/release/destructive migration/external upload/publication without current explicit authorization. Historical task-state or evidence receipts are not current permission; preserve them as history and use the latest manager-approved checkpoint.
 
 ## END-OF-TURN CONTINUATION PROTOCOL
 

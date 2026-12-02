@@ -86,6 +86,7 @@ from .memberships import (
     FuzzyVariable,
     GaussianMembership,
     GeneralizedBellMembership,
+    SigmoidMembership,
 )
 from .metrics import binary_classification_metrics, compute_metrics, regression_metrics
 from .model import DeepFuzzyFeatureModel
@@ -95,6 +96,7 @@ from .regularizers import (
     membership_coverage_penalty,
     membership_center_order_penalty,
     membership_overlap_penalty,
+    sigmoid_membership_diagnostics,
     rule_sparsity_penalty,
     weighted_rule_length_penalty,
 )
@@ -154,6 +156,7 @@ __all__ = [
     "FuzzyVariable",
     "GaussianMembership",
     "GeneralizedBellMembership",
+    "SigmoidMembership",
     "HierarchicalModelConfig",
     "ShallowFuzzyModelConfig",
     "HiddenBlockRulePathFlow",
@@ -227,6 +230,7 @@ __all__ = [
     "membership_center_order_penalty",
     "membership_coverage_penalty",
     "membership_overlap_penalty",
+    "sigmoid_membership_diagnostics",
     "load_model_bundle",
     "load_model_config_json",
     "initialize_decision_layer_from_samples",

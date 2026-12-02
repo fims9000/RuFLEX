@@ -1,3 +1,4 @@
+import { setPanel } from "./helpers/workspacePanels";
 import { expect, test } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -39,6 +40,7 @@ test("practice template persists data and reaches model, explanation and explici
   await page.locator('[data-ruflex-action="evaluation.save"]').click();
   await expect(page.getByRole("heading", { name: "Прогнозы на валидации" })).toBeVisible();
   await page.locator('[data-ruflex-action="threshold.select"]').click();
+  await setPanel(page, "explorer");
   await expect(page.getByRole("button", { name: /Порог решения.*raw/ })).toBeVisible();
   await page.getByRole("navigation", { name: "Разделы Studio" }).getByRole("button", { name: "Доказательства" }).click();
   const method = page.getByLabel("Метод объяснения");
@@ -47,7 +49,8 @@ test("practice template persists data and reaches model, explanation and explici
   await expect(method.locator('option[value="tree_shap"]')).toHaveCount(1);
   await method.selectOption("occlusion");
   await page.locator('[data-ruflex-action="explanation.generate"]').click();
-  await expect(page.getByTestId("explanation-job")).toContainText("SUCCEEDED");
+  await expect(page.getByTestId("explanation-job")).toHaveAttribute("data-state", "succeeded");
+  await expect(page.getByTestId("explanation-job").locator(".status-badge.status-success")).toHaveText("●Объяснение сохранено");
   await page.locator('[data-ruflex-action="explanation.check"]').click();
   await expect(page.getByTestId("explanation-check-status")).toHaveAttribute("data-status", "PASSED_AVAILABLE_CHECKS");
   await expect(page.getByTestId("explanation-check-status")).toContainText("Доступные проверки пройдены");

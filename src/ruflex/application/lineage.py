@@ -379,10 +379,28 @@ def build_project_lineage(project_root: Path) -> LineageGraph:
         jobs.append(job)
         node = add_node(LineageNode(
             id=_node_id("job", job.job_id), kind="local_job",
-            label=job.kind.replace("_", " "), detail=job.message or "persisted execution-backend operation",
-            target="EVIDENCE", object_id=str(job.job_id), status=job.status.value.upper(),
+            label=(str(job.request.get("plan", {}).get("name", "Research Studio")) if job.kind == "research_experiment" else job.kind.replace("_", " ")), detail=job.message or "persisted execution-backend operation",
+            target="STUDIES" if job.kind == "research_experiment" else "EVIDENCE", object_id=str(job.job_id), status=job.status.value.upper(),
         ))
         job_nodes[job.job_id] = node
+        if job.kind == "research_experiment":
+            add_edge(split_nodes.get(str(job.request.get("plan", {}).get("split_id"))), node, "defines_experiment")
+            for key, value in job.output.items():
+                try:
+                    if key.endswith(":run"):
+                        add_edge(node, run_nodes.get(UUID(value)), "produced")
+                    elif key.endswith(":evaluation"):
+                        add_edge(node, evaluation_nodes.get(UUID(value)), "evaluated_as")
+                    elif key.endswith(":final"):
+                        add_edge(node, _node_id("final-test", UUID(value)), "final_test_evaluated_as")
+                    elif key.startswith("study:"):
+                        add_edge(node, study_nodes.get(UUID(value)), "groups_seeds_as")
+                    elif key == "comparison_id":
+                        add_edge(node, _node_id("comparison", UUID(value)), "compared_in")
+                    elif key.startswith("explanation:"):
+                        add_edge(node, explanation_nodes.get(UUID(key.split(":", 1)[1])), "explained_by")
+                except ValueError:
+                    pass
         run_id = job.request.get("run_id")
         if isinstance(run_id, str):
             try:
