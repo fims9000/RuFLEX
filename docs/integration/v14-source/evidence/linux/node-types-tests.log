@@ -1,0 +1,125 @@
+TAP version 13
+# (node:11970) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: all four previous records survive replacing every active analysis slot and reconstruct from saved graph
+ok 1 - all four previous records survive replacing every active analysis slot and reconstruct from saved graph
+  ---
+  duration_ms: 2.284119
+  type: 'test'
+  ...
+# Subtest: same-run noncurrent evaluations remain history and active objects are not duplicated
+ok 2 - same-run noncurrent evaluations remain history and active objects are not duplicated
+  ---
+  duration_ms: 0.378218
+  type: 'test'
+  ...
+# Subtest: conflicting direct and evaluation parent is not guessed
+ok 3 - conflicting direct and evaluation parent is not guessed
+  ---
+  duration_ms: 0.698471
+  type: 'test'
+  ...
+# Subtest: missing run identity retains saved record without falsely labeling it current
+ok 4 - missing run identity retains saved record without falsely labeling it current
+  ---
+  duration_ms: 0.56959
+  type: 'test'
+  ...
+# Subtest: Studio client defaults to the local FastAPI endpoint
+ok 5 - Studio client defaults to the local FastAPI endpoint
+  ---
+  duration_ms: 6.604491
+  type: 'test'
+  ...
+# (node:11972) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Mint scatter uses only the saved, displayed preview and declared numeric model features
+ok 6 - Mint scatter uses only the saved, displayed preview and declared numeric model features
+  ---
+  duration_ms: 2.493487
+  type: 'test'
+  ...
+# Subtest: Mint scatter excludes missing/nonfinite coordinates instead of fabricating zeros
+ok 7 - Mint scatter excludes missing/nonfinite coordinates instead of fabricating zeros
+  ---
+  duration_ms: 0.573515
+  type: 'test'
+  ...
+# Subtest: Mint scatter regression does not group by target values
+ok 8 - Mint scatter regression does not group by target values
+  ---
+  duration_ms: 0.448632
+  type: 'test'
+  ...
+# Subtest: release tooling accepts the supported Node branch boundaries
+ok 9 - release tooling accepts the supported Node branch boundaries
+  ---
+  duration_ms: 1.514173
+  type: 'test'
+  ...
+# Subtest: release tooling rejects older and malformed Node versions before startup
+ok 10 - release tooling rejects older and malformed Node versions before startup
+  ---
+  duration_ms: 0.278941
+  type: 'test'
+  ...
+# SCORE_CURVES_JSON={"truth":[1,0,1,0],"scores":[0.9,0.8,0.8,0.6],"hard_labels":[1,1,1,1],"roc":[[0,0],[0,0.5],[0.5,1],[1,1]],"pr":[[1,0.5],[1,0.6666666666666666],[0.5,1],[0,1]]}
+# (node:12014) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Missing truth and nonfinite pairs are not manufactured
+ok 11 - Missing truth and nonfinite pairs are not manufactured
+  ---
+  duration_ms: 1.37622
+  type: 'test'
+  ...
+# Subtest: Both histograms use the same edges, max inclusive, conserved counts
+ok 12 - Both histograms use the same edges, max inclusive, conserved counts
+  ---
+  duration_ms: 0.506918
+  type: 'test'
+  ...
+# Subtest: Errors have prediction-minus-truth sign, quartiles and real Tukey whiskers
+ok 13 - Errors have prediction-minus-truth sign, quartiles and real Tukey whiskers
+  ---
+  duration_ms: 0.452167
+  type: 'test'
+  ...
+# Subtest: Hexbin nearest centers are a genuine hexagonal lattice; all pairs counted once
+ok 14 - Hexbin nearest centers are a genuine hexagonal lattice; all pairs counted once
+  ---
+  duration_ms: 2.531984
+  type: 'test'
+  ...
+# Subtest: Binary distribution and confusion retain absent predicted class
+ok 15 - Binary distribution and confusion retain absent predicted class
+  ---
+  duration_ms: 0.195769
+  type: 'test'
+  ...
+# Subtest: ROC and PR group score ties and never substitute hard labels
+ok 16 - ROC and PR group score ties and never substitute hard labels
+  ---
+  duration_ms: 0.809784
+  type: 'test'
+  ...
+# Subtest: Readable rule export preserves the native identifiers, all learned parameters and role
+ok 17 - Readable rule export preserves the native identifiers, all learned parameters and role
+  ---
+  duration_ms: 15.043529
+  type: 'test'
+  ...
+# Subtest: Unrepresentable numeric ranges do not manufacture bins or error summaries
+ok 18 - Unrepresentable numeric ranges do not manufacture bins or error summaries
+  ---
+  duration_ms: 0.529331
+  type: 'test'
+  ...
+1..18
+# tests 18
+# suites 0
+# pass 18
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 311.11609

@@ -61,6 +61,7 @@ export function ProjectLineage({
   onRetryObject,
   onRetry,
   onOpen,
+  historyMode = false,
 }: {
   graph: LineageGraph | null;
   status: "idle" | "loading" | "loaded" | "error";
@@ -69,8 +70,10 @@ export function ProjectLineage({
   onRetryObject?: () => void;
   onRetry: () => void;
   onOpen: (node: LineageNode) => void;
+  historyMode?: boolean;
 }) {
-  const [view, setView] = useState<"list" | "graph">(uiLanguage === "ru" ? "list" : "graph");
+  const [view, setView] = useState<"list" | "graph">(historyMode || uiLanguage === "ru" ? "list" : "graph");
+  const [search, setSearch] = useState("");
   const [metadata, setMetadata] = useState<LineageNode | null>(null);
   const openObject = (item: LineageNode) => {
     if (["project", "preprocessing"].includes(item.kind)) setMetadata(item);
@@ -90,6 +93,9 @@ export function ProjectLineage({
     );
   }
 
+  const groupLabels: Record<LineageNode["target"], string> = { PROJECT: ui("Project", "Проект"), DATA: ui("Data", "Данные"), MODELS: ui("Models", "Модели"), STUDIES: ui("Training", "Обучение"), ANALYSES: ui("Analysis", "Анализ"), EVIDENCE: ui("Evidence", "Доказательства") };
+  const query = historyMode ? search.trim().toLocaleLowerCase() : "";
+  const indexed = graph.nodes.map((item, index) => ({ item, index })).filter(({ item }) => !query || [item.label, item.detail, item.kind, item.object_id, objectLabel(item), item.status ? uiStatus(item.status) : ""].some(value => value?.toLocaleLowerCase().includes(query)));
   const counters = new Map<number, number>();
   const nodes: Node<{ node: LineageNode }>[] = graph.nodes.map((item) => {
     const x = targetColumns[item.target];
@@ -113,10 +119,15 @@ export function ProjectLineage({
 
   return (
     <div>
-      <div className="form-actions"><Button view={view === "list" ? "action" : "outlined"} onClick={() => setView("list")}>{ui("Object list", "Список объектов")}</Button><Button view={view === "graph" ? "action" : "outlined"} onClick={() => setView("graph")}>{ui("Relationship graph", "Граф связей")}</Button><small>{graph.nodes.length} {ui("saved objects", "сохранённых объектов")}</small></div>
+      <div className="form-actions mint-object-toolbar"><Button view={view === "list" ? "action" : "outlined"} onClick={() => setView("list")}>{ui("Object list", "Список объектов")}</Button><Button view={view === "graph" ? "action" : "outlined"} onClick={() => setView("graph")}>{ui("Relationship graph", "Граф связей")}</Button><small>{graph.nodes.length} {ui("saved objects", "сохранённых объектов")}</small></div>
+      {historyMode && view === "list" && <label className="mint-history-search">{ui("Search saved objects", "Поиск сохранённых объектов")}<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder={ui("Name, type or identifier", "Название, тип или идентификатор")}/><small>{indexed.length} / {graph.nodes.length}</small></label>}
       {objectError && <div className="error" role="alert" data-testid="lineage-object-load-error"><strong>{ui("Could not reopen the selected saved object.", "Не удалось открыть выбранный объект.")}</strong><p>{objectError}</p>{onRetryObject && <Button view="outlined" onClick={onRetryObject}>{ui("Retry selected object", "Повторить")}</Button>}</div>}
       {metadata && graph.nodes.some((item) => item.id === metadata.id) && <div className="trace-card" data-testid="lineage-metadata"><strong>{objectLabel(metadata)}</strong><p>{ui("Metadata from the saved relationship graph; no model artifact is executed.", "Сведения из сохранённой схемы связей. Модель не запускается.")}</p><details open={uiLanguage === "en"}><summary>{ui("Technical details", "Технические сведения")}</summary><p>{metadata.label}</p><p>{metadata.detail}</p><code>{metadata.object_id}</code></details></div>}
-      {view === "list" ? <div className="lineage-object-list" data-testid="lineage-object-list">{graph.nodes.map((item, index) => <div key={item.id}><button type="button" data-lineage-object-id={item.object_id ?? item.id} onClick={() => openObject(item)}><strong>{objectLabel(item)} · {index + 1}</strong>{item.status && <span>{uiStatus(item.status)}</span>}</button><details><summary>{ui("Object details", "Сведения об объекте")}</summary><p>{item.label}</p><p>{item.detail}</p><code>{item.object_id}</code></details></div>)}</div> : <div className="project-lineage" aria-label={ui("Project lineage graph", "Граф связей проекта")}>
+      {view === "list" ? <div className="lineage-object-list mint-object-list" data-testid="lineage-object-list">{(Object.keys(groupLabels) as LineageNode["target"][]).map(target => {
+        const group = indexed.filter(({ item }) => item.target === target);
+        if (!group.length) return null;
+        return <section className="mint-object-group" key={target}><h3>{groupLabels[target]} <small>{group.length}</small></h3>{group.map(({ item, index }) => <div className="mint-object-row" key={item.id}><button type="button" data-lineage-object-id={item.object_id ?? item.id} onClick={() => openObject(item)}><strong>{objectLabel(item)} · {index + 1}</strong>{item.status && <span>{uiStatus(item.status)}</span>}</button><details><summary>{ui("Object details", "Сведения об объекте")}</summary><p>{item.label}</p><p>{item.detail}</p><code>{item.object_id}</code></details></div>)}</section>;
+      })}{!indexed.length && <p>{ui("No matching objects", "Объекты не найдены")}</p>}</div> : <div className="project-lineage" aria-label={ui("Project lineage graph", "Граф связей проекта")}>
       <ReactFlowProvider>
         <ReactFlow
           nodes={nodes}

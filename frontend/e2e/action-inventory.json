@@ -1036,5 +1036,196 @@
     "read_only_behavior": "selection and inspection only",
     "expected_error_state": "mismatched initialization is not selectable",
     "e2e_spec": "native-initialization-demo.spec.ts"
+  },
+  {
+    "action_id": "research.rules.download",
+    "workspace": "Research Studio",
+    "canonical_outcome": "readable TXT of verified learned native structure with model identity and validation activity",
+    "required_preconditions": [
+      "inspected saved native Flat NF or Deep NF"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "no export until structure is available",
+    "e2e_spec": "research-studio.spec.ts"
+  },
+  {
+    "action_id": "dataset.statistics.read",
+    "workspace": "Data",
+    "canonical_outcome": "read-only descriptive statistics and Pearson coefficients for a proven saved TRAIN partition",
+    "required_preconditions": [
+      "confirmed DatasetContract",
+      "saved split or compatible trained run"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "visible provenance or read error; no unrestricted fallback",
+    "e2e_spec": "historical-analysis.spec.ts"
+  },
+  {
+    "action_id": "training.fnf.inspect",
+    "workspace": "Training",
+    "canonical_outcome": "verified learned Sigmoid structure from the exact saved run, validation activity and TRAIN diagnostics",
+    "required_preconditions": [
+      "saved native Flat Sigmoid run"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "inspection error, no substitution",
+    "e2e_spec": "sigmoid-flat.spec.ts"
+  },
+  {
+    "action_id": "training.rules.download",
+    "workspace": "Training",
+    "canonical_outcome": "TXT export of actual learned parameters and signed orientations",
+    "required_preconditions": [
+      "verified structure"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "no export before successful inspection",
+    "e2e_spec": "sigmoid-flat.spec.ts"
+  },
+  {
+    "action_id": "research.open",
+    "workspace": "Research Studio",
+    "canonical_outcome": "Research workspace",
+    "required_preconditions": [
+      "project"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "Research Studio error",
+    "e2e_spec": "research-studio.spec.ts"
+  },
+  {
+    "action_id": "research.split.create",
+    "workspace": "Research Studio",
+    "canonical_outcome": "SplitContract",
+    "required_preconditions": [
+      "dataset, split settings"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "Research Studio error",
+    "e2e_spec": "research-studio.spec.ts"
+  },
+  {
+    "action_id": "research.plan.save",
+    "workspace": "Research Studio",
+    "canonical_outcome": "immutable experiment plan",
+    "required_preconditions": [
+      "frozen split, model variants"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "Research Studio error",
+    "e2e_spec": "research-studio.spec.ts"
+  },
+  {
+    "action_id": "research.plan.start",
+    "workspace": "Research Studio",
+    "canonical_outcome": "native TrainingRuns and ValidationEvaluations",
+    "required_preconditions": [
+      "saved unstarted plan"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "Research Studio error",
+    "e2e_spec": "research-studio.spec.ts"
+  },
+  {
+    "action_id": "research.final.open",
+    "workspace": "Research Studio",
+    "canonical_outcome": "predeclared FinalTestEvaluations",
+    "required_preconditions": [
+      "completed matrix and confirmation"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "Research Studio error",
+    "e2e_spec": "research-studio.spec.ts"
+  },
+  {
+    "action_id": "research.deep.inspect",
+    "workspace": "Research Studio",
+    "canonical_outcome": "actual native Deep forward trace for selected VALIDATION row",
+    "required_preconditions": [
+      "saved native Deep run"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "Research Studio error",
+    "e2e_spec": "research-deep.spec.ts"
+  },
+  {
+    "action_id": "research.deep.save",
+    "workspace": "Research Studio",
+    "canonical_outcome": "native Deep inspection artifact saved and bound to run and row",
+    "required_preconditions": [
+      "saved native Deep run",
+      "writable project"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "Research Studio error",
+    "e2e_spec": "research-deep.spec.ts"
+  },
+  {
+    "action_id": "research.fnf.inspect",
+    "workspace": "Research Studio",
+    "canonical_outcome": "trained FNF structure and validation activity",
+    "required_preconditions": [
+      "saved native FNF"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "Research Studio error",
+    "e2e_spec": "research-studio.spec.ts"
+  },
+  {
+    "action_id": "research.explain",
+    "workspace": "Research Studio",
+    "canonical_outcome": "native synchronous ExplanationContract",
+    "required_preconditions": [
+      "saved run, validation case, available method"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "Research Studio error",
+    "e2e_spec": "research-studio.spec.ts"
+  },
+  {
+    "action_id": "research.export",
+    "workspace": "Research Studio",
+    "canonical_outcome": "research evidence ZIP in ArtifactStore",
+    "required_preconditions": [
+      "saved runs"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "Research Studio error",
+    "e2e_spec": "research-studio.spec.ts"
+  },
+  {
+    "action_id": "external_prediction.run",
+    "workspace": "Analysis",
+    "canonical_outcome": "persisted external forecasts bound to a saved model and its TRAIN transform, not final TEST",
+    "required_preconditions": [
+      "saved run",
+      "CSV/XLSX",
+      "external data confirmation"
+    ],
+    "read_only_behavior": "disabled",
+    "expected_error_state": "typed schema or artifact failure",
+    "e2e_spec": "external-prediction.spec.ts"
+  },
+  {
+    "action_id": "external_prediction.open",
+    "workspace": "Analysis",
+    "canonical_outcome": "verified saved external forecast by artifact hash",
+    "required_preconditions": [
+      "saved external forecast"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "visible persistence error",
+    "e2e_spec": "external-prediction.spec.ts"
+  },
+  {
+    "action_id": "external_prediction.download",
+    "workspace": "Analysis",
+    "canonical_outcome": "CSV containing all predictions and provenance identities",
+    "required_preconditions": [
+      "verified saved forecast"
+    ],
+    "read_only_behavior": "available",
+    "expected_error_state": "visible download error",
+    "e2e_spec": "external-prediction.spec.ts"
   }
 ]

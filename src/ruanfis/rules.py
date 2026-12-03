@@ -193,6 +193,7 @@ def generate_prototype_rule_base(
     name_prefix: str = "rule",
     top_terms_per_variable: int = 2,
     variable_pool_size: int | None = None,
+    require_feature_coverage: bool = False,
 ) -> RuleBase:
     if top_terms_per_variable <= 0:
         raise ValueError("top_terms_per_variable must be positive.")
@@ -261,12 +262,35 @@ def generate_prototype_rule_base(
     if not ranked_candidates:
         raise ValueError("Prototype-based rule generation did not produce any rule candidates.")
 
+    # Reserve one data-supported rule per disjoint feature chunk.  Unlike the
+    # global strength ranking, this cannot systematically omit weaker features.
+    # The remaining budget uses the unchanged legacy ranking.  No exhaustive
+    # Cartesian search or increase in the requested rule budget is needed.
+    selected = ranked_candidates[:target_rule_count]
+    if require_feature_coverage:
+        minimum = (len(variables) + max_arity - 1) // max_arity
+        if target_rule_count < minimum:
+            raise ValueError(
+                f"Full antecedent coverage requires at least {minimum} rules "
+                f"for {len(variables)} variables and maximum arity {max_arity}; "
+                f"the requested budget is {target_rule_count}."
+            )
+        reserved = []
+        for start in range(0, len(variables), max_arity):
+            indices = range(start, min(start + max_arity, len(variables)))
+            strengths = torch.stack([top_term_values[i][:, 0] for i in indices], dim=1).prod(dim=1)
+            row = int(strengths.argmax().item())
+            antecedents = tuple(Antecedent(i, int(top_term_indices[i][row, 0])) for i in indices)
+            reserved.append((antecedents, float(strengths[row])))
+        signatures = {entry[0] for entry in reserved}
+        selected = (reserved + [entry for entry in ranked_candidates if entry[0] not in signatures])[:target_rule_count]
+
     rules = [
         RuleSpec(
             antecedents=antecedents,
             name=f"{name_prefix}_{rule_index}",
             gate_init=gate_init,
         )
-        for rule_index, (antecedents, _) in enumerate(ranked_candidates[:target_rule_count])
+        for rule_index, (antecedents, _) in enumerate(selected)
     ]
     return RuleBase(rules)

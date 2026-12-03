@@ -10,3 +10,6 @@ research/a01_stability_aware_review/config/*.jsonl text eol=lf
 
 # Keep the published synthetic CSV consistent with its evidence SHA-256.
 docs/product/screenshots/studio-native-workflow/example.csv text eol=lf
+
+# Archived upstream launcher log: preserve its original trailing blank line.
+docs/integration/v14-source/evidence/linux/smoke-launcher.log -text whitespace=-blank-at-eof

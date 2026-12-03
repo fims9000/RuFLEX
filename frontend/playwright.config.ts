@@ -43,6 +43,10 @@ const chromiumExecutable = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ?? localCh
 
 export default defineConfig({
   testDir: "./e2e",
+  // These existing native START suites need prepared isolated fixtures and ports.
+  // They run via their own configs; collecting them in the default suite fails
+  // before the first test because the fixture directory does not exist.
+  testIgnore: ["**/pr01-close.spec.ts", "**/product-parity.spec.ts", "**/final-restore.spec.ts", "**/mint-visual-capture.spec.ts"],
   timeout: 30_000,
   // The Studio acceptance suite shares one FastAPI/Vite development-server pair.
   // Serial execution keeps the browser checks deterministic: concurrent workers
@@ -61,6 +65,7 @@ export default defineConfig({
     {
       command: `"${python}" -m uvicorn ruflex.api.main:app --host 127.0.0.1 --port 8010`,
       cwd: repoRoot,
+      ...(process.env.RUFLEX_QA_SERVER_LOGS === "1" ? { stdout: "pipe" as const, stderr: "pipe" as const } : {}),
       env: {
         PYTHONPATH: [resolve(repoRoot, "src"), process.env.PYTHONPATH].filter(Boolean).join(delimiter),
       },

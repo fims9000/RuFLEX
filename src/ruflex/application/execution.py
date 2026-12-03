@@ -40,6 +40,12 @@ class LocalExecutor:
             thread = self._threads.get((filesystem_path(Path(project_root).resolve()), job_id))
             return bool(thread and thread.is_alive())
 
+    def project_active(self, project_root: Path) -> bool:
+        """Use the existing executor's live threads, not stale durable markers."""
+        root = Path(project_root).resolve()
+        with self._lock:
+            return any(path == root and thread.is_alive() for (path, _), thread in self._threads.items())
+
     def submit(self, *, project_root: Path, job_id: UUID, operation: Callable[[], None]) -> bool:
         key = (filesystem_path(Path(project_root).resolve()), job_id)
         with self._lock:

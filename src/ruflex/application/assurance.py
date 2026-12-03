@@ -319,13 +319,13 @@ def create_assurance_case(root: Path) -> AssuranceCase:
     explanation_integrity_codes = {
         "EXPLANATION_MODEL_MISMATCH", "EXPLANATION_PREPROCESSING_MISMATCH",
         "EXPLANATION_SAMPLE_SCHEMA_MISMATCH", "EXPLANATION_ATTRIBUTION_SCHEMA_MISMATCH",
-        "EXPLANATION_TARGET_MISMATCH", "EXPLANATION_CHECK_EVIDENCE_MALFORMED",
+        "EXPLANATION_TARGET_MISMATCH", "EXPLANATION_BACKGROUND_PROVENANCE_MISMATCH", "EXPLANATION_CHECK_EVIDENCE_MALFORMED",
         "EXPLANATION_CHECK_EXPLANATION_MISSING", "EXPLANATION_CHECK_RUN_MISMATCH",
         "EXPLANATION_CHECK_SUMMARY_MISMATCH", "EXPLANATION_CHECK_COMPONENT_MISMATCH",
         "VALIDATOR_RUNTIME_BINDING_MISSING", "VALIDATOR_RUNTIME_PROVIDER_MISMATCH",
     }
     explanation_integrity_failed = any(issue.code in explanation_integrity_codes for issue in project_integrity.issues)
-    validator_runtime_unavailable = any(issue.code == "VALIDATOR_RUNTIME_UNAVAILABLE" for issue in project_integrity.issues)
+    validator_runtime_unavailable = any(issue.code in {"VALIDATOR_RUNTIME_UNAVAILABLE", "EXPLAINER_RUNTIME_UNAVAILABLE"} for issue in project_integrity.issues)
     if _has_malformed_object(explanations_root, ExplanationContract) or _has_malformed_object(checks_root, ExplanationCheck) or explanation_integrity_failed:
         gates.append(_gate("explanation_checks", "FAIL", [], "Malformed explanation or check evidence prevents a PASS claim."))
     elif not explanations:

@@ -1,3 +1,4 @@
+import { setPanel } from "./helpers/workspacePanels";
 import { expect, test } from "@playwright/test";
 import { openTrainingSettings } from "./helpers/trainingSettings";
 import { tmpdir } from "node:os";
@@ -43,6 +44,7 @@ test("a varying-split Study does not reuse a previously frozen fixed SplitContra
   expect(response.request().postDataJSON()).toMatchObject({ randomness_protocol: "SPLIT_VARIABILITY", seeds: [11, 13, 17], split_seed: null, training_seed: 5, split_contract_id: null });
   await expect(page.getByText("Validation f1 across seeds", { exact: true })).toBeVisible({ timeout: 45_000 });
   await expect(page.getByText(/Split variability fixes the training seed but changes split membership/)).toBeVisible();
+  await setPanel(page, "explorer");
   for (const splitSeed of [11, 13, 17]) {
     await expect(page.getByRole("button", { name: new RegExp(`SeedRun split ${splitSeed} · train 5`) })).toBeVisible();
   }
@@ -51,6 +53,7 @@ test("a varying-split Study does not reuse a previously frozen fixed SplitContra
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByLabel("Project path").fill(path);
   await page.getByRole("button", { name: "Open project", exact: true }).click();
+  await setPanel(page, "explorer");
   await page.getByRole("button", { name: /Study .*3 seed runs/ }).click();
   await expect(page.getByText("Validation f1 across seeds", { exact: true })).toBeVisible();
   await expect(page.getByText(/Split variability fixes the training seed but changes split membership/)).toBeVisible();

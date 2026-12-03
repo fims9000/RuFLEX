@@ -1,3 +1,4 @@
+import { openDetails } from "./helpers/workspacePanels";
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -83,6 +84,7 @@ test("Studio imports XLSX with an explicit target and preserves it after rejecti
   expect(imported.contract.feature_columns).toEqual(["temperature"]);
   expect(imported.contract.excluded_columns).toEqual(["leak_hint"]);
   const frozenContract = imported.contract;
+  await openDetails(page.locator("details").filter({ has: page.getByText("Dataset identity", { exact: true }) }));
   await expect(page.getByText(new RegExp(`Source: XLSX · SHA-256: ${frozenContract.source_artifact_sha256}`))).toBeVisible();
 
   await page.getByLabel("Dataset CSV or XLSX file").setInputFiles({
@@ -91,6 +93,7 @@ test("Studio imports XLSX with an explicit target and preserves it after rejecti
     buffer: Buffer.alloc(5_000_001, 65),
   });
   await expect(page.getByRole("alert")).toContainText("exceeds the 5 MB import limit");
+  await openDetails(page.locator("details").filter({ has: page.getByText("Dataset identity", { exact: true }) }));
   await expect(page.getByText(new RegExp(`Source: XLSX · SHA-256: ${frozenContract.source_artifact_sha256}`))).toBeVisible();
   expect(inspectRequests).toBe(1);
   expect(importRequests).toBe(1);
@@ -112,6 +115,7 @@ test("Studio imports XLSX with an explicit target and preserves it after rejecti
   await page.getByRole("button", { name: "Open project", exact: true }).click();
   await expect(page.locator(".data-workspace")).toBeVisible();
   await expect(page.getByText(new RegExp(`Contract: target · binary_classification`))).toBeVisible();
+  await openDetails(page.locator("details").filter({ has: page.getByText("Dataset identity", { exact: true }) }));
   await expect(page.getByText(new RegExp(`Source: XLSX · SHA-256: ${frozenContract.source_artifact_sha256}`))).toBeVisible();
 
   const opened = await page.request.post("http://127.0.0.1:8010/api/projects/open", { data: { path } });
@@ -130,7 +134,7 @@ test("Studio invalidates a stale CSV inspection when the candidate is edited", a
   await page.getByLabel("Project name").fill("CSV inspection refresh");
   await page.getByRole("button", { name: "Create project", exact: true }).click();
   await page.getByRole("navigation", { name: "Workbench navigation" }).getByTitle("DATA").click();
-  await expect(page.getByRole("status")).toContainText("editable draft only");
+  await expect(page.getByRole("status").filter({ hasText: "editable draft only" })).toContainText("editable draft only");
   await page.getByLabel("CSV data").fill("temperature,target\n10,0\n20,1\n");
   await page.getByRole("button", { name: "Inspect dataset", exact: true }).click();
   await expect(page.getByRole("button", { name: "Confirm dataset contract", exact: true })).toBeEnabled();
@@ -213,6 +217,7 @@ test("Studio keeps the edited CSV draft separate from an inspected file", async 
   await page.getByRole("combobox", { name: "Role for target" }).selectOption("target");
   await expect(page.getByRole("button", { name: "Confirm target and import file", exact: true })).toBeEnabled();
 
+  await openDetails(page.locator("details.csv-editor"));
   await page.getByLabel("CSV data").fill("temperature,outcome\n10,0\n20,1\n");
   await expect(page.getByLabel("Selected file schema preview")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Confirm target and import file", exact: true })).toHaveCount(0);

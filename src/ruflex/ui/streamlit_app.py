@@ -875,6 +875,9 @@ def main() -> None:
                 key="variable_editor_name",
             )
             selected = get_variable(project, variable_name)
+            if selected.membership.kind is MembershipKind.SIGMOID:
+                st.error("Trainable Sigmoid is available only in the mathematical core at this stage.")
+                st.stop()
             editor_key = f"variable_editor::{workspace_revision}::{variable_name}"
             if editor_key not in st.session_state:
                 st.session_state[editor_key] = json.dumps(selected.to_dict(), indent=2)
@@ -900,10 +903,12 @@ def main() -> None:
                     value=selected.data_type,
                     key=f"variable_dtype::{workspace_revision}::{variable_name}",
                 )
+                # Keep the pre-Sigmoid product options until the UI is qualified.
+                legacy_kinds = tuple(kind.value for kind in MembershipKind if kind is not MembershipKind.SIGMOID)
                 structured_kind = st.selectbox(
                     "Membership kind",
-                    options=tuple(kind.value for kind in MembershipKind),
-                    index=tuple(kind.value for kind in MembershipKind).index(selected.membership.kind.value),
+                    options=legacy_kinds,
+                    index=legacy_kinds.index(selected.membership.kind.value),
                     key=f"variable_kind::{workspace_revision}::{variable_name}",
                 )
             with meta_right:
@@ -1472,6 +1477,8 @@ def _membership_editor_frame(variable, membership_kind: str | None = None):
 
     membership = variable.membership
     kind = membership.kind.value if membership_kind is None else str(membership_kind)
+    if kind == "sigmoid" or membership.kind.value == "sigmoid":
+        raise ValueError("The structured editor does not support trainable Sigmoid yet.")
     records = []
 
     if kind == "gaussian":

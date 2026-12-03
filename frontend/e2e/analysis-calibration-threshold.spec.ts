@@ -1,6 +1,36 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { CalibrationTransform, DecisionThresholdPolicy, FinalTestEvaluation } from "../src/api";
+
+async function openDetails(page: Page, label: string) {
+  const panel = page.locator("details").filter({ has: page.locator("summary", { hasText: new RegExp(`^${label}$`) }) });
+  await expect(panel).toHaveCount(1);
+  const summary = panel.locator("summary");
+  await expect(summary).toBeVisible();
+  if (!(await panel.evaluate(element => (element as HTMLDetailsElement).open))) await summary.click();
+  await expect(panel).toHaveAttribute("open", "");
+  return panel;
+}
+
+async function assertPolicyDetails(page: Page, calibration: CalibrationTransform, threshold: DecisionThresholdPolicy) {
+  const c = await openDetails(page, "Calibration details");
+  for (const value of [calibration.method, calibration.source_split, calibration.input_kind, calibration.calibration_id, `Coefficient: ${calibration.coefficient}`, `Intercept: ${calibration.intercept}`, calibration.fit_sample_identity, `n=${calibration.fit_sample_count}`, calibration.evaluation_id, calibration.run_id, calibration.test_status]) {
+    await expect(c.getByText(value, { exact: false }).first()).toBeVisible();
+  }
+  const t = await openDetails(page, "Threshold details");
+  for (const value of [threshold.threshold_id, threshold.probability_source, String(threshold.selected_threshold), threshold.candidate_rule, String(threshold.selection_result), threshold.fit_sample_identity, threshold.source_split, threshold.objective, threshold.calibration_id!, threshold.evaluation_id, threshold.run_id, threshold.test_status]) {
+    await expect(t.getByText(value, { exact: false }).first()).toBeVisible();
+  }
+}
+
+async function assertFinalDetails(page: Page, final: FinalTestEvaluation) {
+  const panel = await openDetails(page, "Technical provenance");
+  for (const value of ["Final-test evaluation · frozen policy", final.final_test_id, final.evaluation_id, final.run_id, final.calibration_id!, final.threshold_id!, final.probability_source, String(final.decision_threshold), final.policy_identity.slice(0, 36), (final.test_case_identity ?? final.test_sample_identity).slice(0, 36)]) {
+    await expect(panel.getByText(value, { exact: false }).first()).toBeVisible();
+  }
+}
+
 
 function projectPath(): string {
   return join(tmpdir(), `ruflex-analysis-${Date.now()}-${Math.random().toString(16).slice(2)}`);
@@ -61,7 +91,13 @@ test("PRODUCT-04 persists validation calibration and decision-threshold provenan
   await calibrationStartedPromise;
   await expect(page.getByRole("button", { name: /Select F1 threshold \(raw\)/ })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Save evaluation revision", exact: true })).toBeDisabled();
+  const calibratedResponse = page.waitForResponse(r => r.url().endsWith("/api/projects/analyses/calibrations") && r.request().method() === "POST" && r.status() === 201);
   releaseCalibration();
+  const calibration: CalibrationTransform = await (await calibratedResponse).json();
+  expect(calibration.method).toBe("platt_scaling");
+  expect(calibration.source_split).toBe("validation");
+  expect(calibration.test_status).toBe("LOCKED_NOT_EVALUATED");
+  expect(Number.isFinite(calibration.coefficient) && Number.isFinite(calibration.intercept)).toBe(true);
   await expect(page.getByText("Brier calibrated", { exact: true })).toBeVisible();
   await expect(page.getByText(/Platt transform/)).toBeVisible();
 
@@ -74,17 +110,36 @@ test("PRODUCT-04 persists validation calibration and decision-threshold provenan
   await page.getByRole("button", { name: "Select F1 threshold (calibrated)", exact: true }).click();
   await expect(page.getByText("The selected calibration object does not exist.")).toBeVisible();
   await expect(page.getByTestId("validation-policy-recovery")).toHaveCount(0);
+  const thresholdResponse = page.waitForResponse(r => r.url().endsWith("/api/projects/analyses/thresholds") && r.request().method() === "POST" && r.status() === 201);
   await page.getByRole("button", { name: "Select F1 threshold (calibrated)", exact: true }).click();
+  const threshold: DecisionThresholdPolicy = await (await thresholdResponse).json();
+  expect(threshold.calibration_id).toBe(calibration.calibration_id);
+  expect(threshold.evaluation_id).toBe(calibration.evaluation_id);
+  expect(threshold.source_split).toBe("validation");
+  expect(threshold.probability_source).toBe("calibrated");
+  expect(threshold.objective).toBe("f1");
+  expect(threshold.test_status).toBe("LOCKED_NOT_EVALUATED");
   await expect(page.getByRole("heading", { name: "Probability → calibration → threshold → class", exact: true })).toBeVisible();
   await expect(page.getByText(/Final-test data remain locked/)).toBeVisible();
-  await expect(page.getByRole("button", { name: /Calibration transform.*platt_scaling.*validation/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Decision threshold.*calibrated/ })).toBeVisible();
-
+  await assertPolicyDetails(page, calibration, threshold);
+  let finalPosts = 0;
+  page.on("request", r => { if (r.method() === "POST" && r.url().endsWith("/api/projects/analyses/final-test")) finalPosts += 1; });
+  await expect(page.getByRole("button", { name: "Evaluate frozen final test", exact: true })).toBeDisabled();
   await page.getByText(/I confirm this policy was frozen before final-test access/).click();
+  const finalResponse = page.waitForResponse(r => r.url().endsWith("/api/projects/analyses/final-test") && r.request().method() === "POST" && r.status() === 201);
   await page.getByRole("button", { name: "Evaluate frozen final test", exact: true }).click();
+  const final: FinalTestEvaluation = await (await finalResponse).json();
+  expect(final.calibration_id).toBe(calibration.calibration_id);
+  expect(final.threshold_id).toBe(threshold.threshold_id);
+  expect(final.evaluation_id).toBe(threshold.evaluation_id);
+  expect(final.probability_source).toBe("calibrated");
+  expect(final.decision_threshold).toBe(threshold.selected_threshold);
+  expect(final.split).toBe("test");
+  expect(final.status).toBe("FINAL_TEST_EVALUATED");
+  expect(finalPosts).toBe(1);
   await expect(page.getByRole("heading", { name: "Final-test evidence persisted separately", exact: true })).toBeVisible();
   await expect(page.getByText(/final-test rows evaluated with frozen policy/)).toBeVisible();
-  await expect(page.getByRole("button", { name: /Final-test evaluation.*frozen policy/ })).toBeVisible();
+  await assertFinalDetails(page, final);
 
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByLabel("Project path").fill(path);
@@ -94,6 +149,11 @@ test("PRODUCT-04 persists validation calibration and decision-threshold provenan
   await expect(page.getByRole("heading", { name: "Probability → calibration → threshold → class", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Final-test evidence persisted separately", exact: true })).toBeVisible();
   await expect(page.getByText(/final-test rows evaluated with frozen policy/)).toBeVisible();
+  await assertPolicyDetails(page, calibration, threshold);
+  await assertFinalDetails(page, final);
+  await expect(page.getByRole("button", { name: "Refit calibration", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Reselect threshold", exact: true })).toBeDisabled();
+  expect(finalPosts).toBe(1);
 });
 
 test("PRODUCT-07 persists a validation-only ACCEPT / REVIEW policy separately from class threshold", async ({ page }) => {

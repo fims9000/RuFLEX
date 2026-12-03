@@ -32,6 +32,7 @@ def test_builtin_runtime_snapshot_is_frozen_and_deterministic() -> None:
     assert first["frozen"] is True
     assert [entry["identity"]["key"] for entry in first["models"]] == [
         "native_decision_tree",
+        "native_deep_fuzzy_feature_learning",
         "native_flat_neuro_fuzzy",
         "native_gradient_boosting",
         "native_linear",

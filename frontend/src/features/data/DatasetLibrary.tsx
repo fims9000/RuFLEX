@@ -11,6 +11,6 @@ export function DatasetLibrary({ disabled, onLoad }: { disabled: boolean; onLoad
     <p>{dataset.description}</p>
     <p>{dataset.rows} строк · {dataset.features} признаков · {dataset.task === "regression" ? "прогноз числового значения" : "классификация"} · цель: {dataset.target}</p>
     <Button view="outlined" disabled={disabled} onClick={() => onLoad(dataset)}>Подставить набор</Button>
-    <small>Заменится только черновик. Проверьте столбцы и нажмите «Далее». Все наборы здесь синтетические; они не являются исследовательскими результатами.</small>
+    <small>Заменится только черновик. Проверьте столбцы и нажмите «Далее». Синтетические наборы для демонстрации, не эмпирические результаты.</small>
   </details>;
 }

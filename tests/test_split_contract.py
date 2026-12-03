@@ -237,7 +237,8 @@ def test_assurance_fails_closed_for_dangling_leakage_audit_links(tmp_path, field
 
 
 def test_assurance_and_bundle_reject_existing_but_mismatched_audit_split_transform_pair(tmp_path) -> None:
-    import json
+    import hashlib
+    from pathlib import Path
     from ruflex.application.verification_bundle import validate_verification_bundle
 
     client = TestClient(app)
@@ -257,6 +258,18 @@ def test_assurance_and_bundle_reject_existing_but_mismatched_audit_split_transfo
         run_ids.append(trained.json())
 
     audit_path = root / "data" / "leakage-audits" / f"{run_ids[0]['leakage_audit_id']}.json"
+    # Export an intact project first. The live guard must not allow exporting
+    # corrupt evidence; separately exercise the portable validator against a
+    # modified copy with internally consistent checksums.
+    assurance = client.post("/api/projects/evidence/assurance-cases", json={"session_id": session_id})
+    assert assurance.status_code == 201, assurance.text
+    bundle = client.post("/api/projects/evidence/verification-bundles", json={"session_id": session_id})
+    assert bundle.status_code == 201, bundle.text
+    bundle_path = Path(bundle.json()["path"])
+    assert validate_verification_bundle(bundle_path).status == "PASS"
+    with zipfile.ZipFile(bundle_path) as archive:
+        entries = {name: archive.read(name) for name in archive.namelist()}
+
     audit = json.loads(audit_path.read_text(encoding="utf-8"))
     audit["split_contract_id"] = split_ids[1]
     audit_path.write_text(json.dumps(audit), encoding="utf-8")
@@ -265,9 +278,32 @@ def test_assurance_and_bundle_reject_existing_but_mismatched_audit_split_transfo
     assert assurance.status_code == 201, assurance.text
     gates = {gate["key"]: gate["status"] for gate in assurance.json()["gates"]}
     assert gates["data_leakage_audit"] == "FAIL"
+    assert inspect_project_integrity(root).status == "FAIL"
+
+    def snapshot_exports():
+        return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                for folder in (root / "exports", root / "evidence" / "verification-bundles")
+                for p in folder.rglob("*") if p.is_file()}
+
+    exported_before = snapshot_exports()
     bundle = client.post("/api/projects/evidence/verification-bundles", json={"session_id": session_id})
-    assert bundle.status_code == 201, bundle.text
-    validation = validate_verification_bundle(bundle.json()["path"])
+    assert bundle.status_code == 422, bundle.text
+    assert "integrity is FAIL" in bundle.text
+    assert exported_before == snapshot_exports()
+
+    entry = audit_path.relative_to(root).as_posix()
+    entries[entry] = json.dumps(audit).encode()
+    manifest = json.loads(entries["verification-manifest.json"])
+    manifest["checksums"][entry] = hashlib.sha256(entries[entry]).hexdigest()
+    entries["verification-manifest.json"] = json.dumps(manifest, indent=2, sort_keys=True).encode()
+    entries["verification-manifest.sha256"] = (
+        f"{hashlib.sha256(entries['verification-manifest.json']).hexdigest()}  verification-manifest.json\n".encode()
+    )
+    tampered = tmp_path / "mismatched-audit-bundle.zip"
+    with zipfile.ZipFile(tampered, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, payload in entries.items():
+            archive.writestr(name, payload)
+    validation = validate_verification_bundle(tampered)
     assert validation.status == "FAIL"
     assert any("mismatched split/transform provenance" in error for error in validation.errors)
 

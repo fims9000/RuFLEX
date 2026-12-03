@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "test": "node --test tests/api-client.test.mjs tests/node-version.test.mjs && vitest run",
+    "test": "node --test tests/api-client.test.mjs tests/node-version.test.mjs tests/result-plots.test.mjs tests/mint-preview.test.mjs && vitest run",
     "test:unit": "vitest run",
     "test:e2e": "playwright test",
     "storybook": "storybook dev -p 6006",

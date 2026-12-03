@@ -31,12 +31,12 @@ def filesystem_path(path: Path) -> Path:
 
 def replace_file(source: Path, destination: Path) -> None:
     """Bound Windows sharing violations while retaining atomic replacement."""
-    for attempt in range(6):
+    for attempt, delay in enumerate((0.02, 0.04, 0.08, 0.16, None)):
         try:
             os.replace(source, destination)
             return
-        except PermissionError as error:
-            if os.name != "nt" or getattr(error, "winerror", None) not in (5, 32) or attempt == 5:
+        except OSError as error:
+            if delay is None or getattr(error, "winerror", None) not in (5, 32, 33):
                 raise
             # Status polling briefly opens the old file without delete sharing.
-            time.sleep(0.02)
+            time.sleep(delay)

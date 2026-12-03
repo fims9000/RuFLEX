@@ -1,3 +1,4 @@
+import { setPanel } from "./helpers/workspacePanels";
 import { expect, test } from "@playwright/test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,6 +34,7 @@ test("edits made during a save remain as an unsaved draft", async ({ page }) => 
   await page.getByRole("navigation", { name: "Workbench navigation" }).getByTitle("DATA").click();
   await page.getByRole("button", { name: "Inspect dataset", exact: true }).click();
   await page.getByRole("button", { name: "Confirm dataset contract", exact: true }).click();
+  await setPanel(page, "explorer");
   await page.getByRole("button", { name: /New FIS from dataset/ }).click();
   await page.getByRole("button", { name: "Create FIS from dataset", exact: true }).click();
 
@@ -85,6 +87,7 @@ test("an undo made during save remains selected when the persisted result hydrat
   await page.getByRole("navigation", { name: "Workbench navigation" }).getByTitle("DATA").click();
   await page.getByRole("button", { name: "Inspect dataset", exact: true }).click();
   await page.getByRole("button", { name: "Confirm dataset contract", exact: true }).click();
+  await setPanel(page, "explorer");
   await page.getByRole("button", { name: /New FIS from dataset/ }).click();
   await page.getByRole("button", { name: "Create FIS from dataset", exact: true }).click();
 
@@ -134,6 +137,7 @@ test("exact retry after an uncertain FIS save preserves edits made while the ret
   await page.getByRole("navigation", { name: "Workbench navigation" }).getByTitle("DATA").click();
   await page.getByRole("button", { name: "Inspect dataset", exact: true }).click();
   await page.getByRole("button", { name: "Confirm dataset contract", exact: true }).click();
+  await setPanel(page, "explorer");
   await page.getByRole("button", { name: /New FIS from dataset/ }).click();
   await page.getByRole("button", { name: "Create FIS from dataset", exact: true }).click();
 
@@ -187,6 +191,7 @@ test("dataset range response cannot overwrite an FIS draft edited while it is pe
   await page.getByRole("navigation", { name: "Workbench navigation" }).getByTitle("DATA").click();
   await page.getByRole("button", { name: "Inspect dataset", exact: true }).click();
   await page.getByRole("button", { name: "Confirm dataset contract", exact: true }).click();
+  await setPanel(page, "explorer");
   await page.getByRole("button", { name: /New FIS from dataset/ }).click();
   await page.getByRole("button", { name: "Create FIS from dataset", exact: true }).click();
   const featureMapping = page.getByLabel("Dataset feature mapping", { exact: true });
@@ -229,6 +234,7 @@ test("MATLAB import cannot race an in-flight FIS save", async ({ page }) => {
   await page.getByRole("navigation", { name: "Workbench navigation" }).getByTitle("DATA").click();
   await page.getByRole("button", { name: "Inspect dataset", exact: true }).click();
   await page.getByRole("button", { name: "Confirm dataset contract", exact: true }).click();
+  await setPanel(page, "explorer");
   await page.getByRole("button", { name: /New FIS from dataset/ }).click();
   await page.getByRole("button", { name: "Create FIS from dataset", exact: true }).click();
 

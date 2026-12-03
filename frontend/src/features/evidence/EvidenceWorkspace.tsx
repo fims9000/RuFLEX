@@ -1,3 +1,4 @@
+import { WorkspaceSectionNav } from "../../components/WorkspaceSectionNav";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   DatasetState,
@@ -30,7 +31,7 @@ import {
 } from "../../api";
 import { Button, EmptyState, StatusBadge, TextInput } from "../../components/StudioPrimitives";
 import { StudioTheme } from "../../design/tokens";
-import { ui, uiLanguage } from "../../design/language";
+import { ui, uiLanguage, uiStatus, uiEvidenceMessage } from "../../design/language";
 import { BehaviorResultSummary, behaviorName as readableBehaviorName, behaviorKindLabel } from "./BehaviorResultSummary";
 import { TraceWorkspace } from "../modelbuild/TraceWorkspace";
 import { StrictExpertRules } from "./StrictExpertRules";
@@ -44,6 +45,16 @@ function statusTone(status: ExplanationCheck["status"] | ExplanationCheck["check
   if (status === "N/A") return "info" as const;
   return "success" as const;
 }
+
+type EvidenceJobRecovery = {
+  kind: "explanation_generation" | "explanation_check";
+  request: Record<string, unknown>;
+  backend: string;
+  before: string[];
+};
+// A pending POST is not a new job on navigation. The persisted job list is
+// authoritative; a lost response permits lookup, never automatic resubmission.
+const pendingEvidenceRequests = new Map<string, EvidenceJobRecovery>();
 
 function sameNumericRecord(left: Record<string, number>, right: Record<string, number>) {
   return JSON.stringify(Object.entries(left).sort(([a], [b]) => a.localeCompare(b))) === JSON.stringify(Object.entries(right).sort(([a], [b]) => a.localeCompare(b)));
@@ -68,7 +79,7 @@ function AttributionChart({ explanation }: { explanation: ExplanationContract })
   const sorted = [...explanation.attributions].sort((left, right) =>
     Math.abs(right.attribution) - Math.abs(left.attribution) || left.feature.localeCompare(right.feature));
   const maxMagnitude = Math.max(0, ...sorted.map((item) => Math.abs(item.attribution)));
-  return <figure className="attribution-chart" data-testid="explanation-attribution-chart">
+  return <figure className="attribution-chart" data-testid="explanation-attribution-chart" data-explanation-id={explanation.explanation_id}>
     <figcaption>{ui("Feature contributions", "Вклад признаков")}</figcaption>
     {sorted[0] && <p data-testid="explanation-readable-summary">{ui(`The largest contribution for this example is ${sorted[0].feature}.`, `На этом примере самый большой вклад у признака «${sorted[0].feature}».`)} {ui("These bars compare contributions within this explanation, not the accuracy of the model.", "Полосы сравнивают вклад признаков в этот прогноз, а не точность модели.")}</p>}
     <p>{ui("Positive values raise the explained output; negative values lower it. This is a local estimate, not a causal effect.", "Плюс повышает показанный выход модели, минус понижает. Это локальная оценка, не доказательство причины.")}</p>
@@ -139,6 +150,7 @@ export function EvidenceWorkspace({
   assuranceHydrationStatus = "available",
   assuranceHydrationError = null,
   onRetryAssurance,
+  onOpenResearch,
 }: {
   project: ProjectSummary;
   dataset: DatasetState | null;
@@ -192,6 +204,7 @@ export function EvidenceWorkspace({
   assuranceHydrationStatus?: "idle" | "loading" | "none" | "available" | "error";
   assuranceHydrationError?: string | null;
   onRetryAssurance?: () => void;
+  onOpenResearch?: () => void;
 }) {
   const initialSample = useMemo(() => {
     if (!run) return {} as Record<string, string>;
@@ -279,6 +292,8 @@ export function EvidenceWorkspace({
   const [demoRecoveryRequest, setDemoRecoveryRequest] = useState<{ telemetry: Record<string, number>; policyId: string; generalizationContractId: string | null } | null>(null);
   const [demoRecoveryError, setDemoRecoveryError] = useState<string | null>(null);
   const [demoRecoveryNotFound, setDemoRecoveryNotFound] = useState(false);
+  const [jobRecovery, setJobRecovery] = useState<EvidenceJobRecovery | null>(() => pendingEvidenceRequests.get(project.session_id) ?? null);
+  const knownEvidenceJobIds = useRef<string[]>([]);
   const [explanationJob, setExplanationJob] = useState<ProductJob | null>(null);
   const [explanationJobHydrationStatus, setExplanationJobHydrationStatus] = useState<"loading" | "none" | "available" | "error">("loading");
   const [explanationJobHydrationError, setExplanationJobHydrationError] = useState<string | null>(null);
@@ -405,8 +420,17 @@ export function EvidenceWorkspace({
     setExplanationJobHydrationError(null);
     studioApi.listPosthocExplanationJobs(project.session_id).then((jobs) => {
       if (!active) return;
-      const job = jobs[0] ?? null;
+      knownEvidenceJobIds.current = jobs.map(item => item.job_id);
+      const pending = pendingEvidenceRequests.get(project.session_id);
+      const recovered = pending ? jobs.filter(item => !pending.before.includes(item.job_id) && matchesEvidenceRequest(item, pending)) : [];
+      const job = recovered.length === 1 ? recovered[0] : jobs.find(item => ["queued", "running"].includes(item.status)) ?? jobs[0] ?? null;
+      if (recovered.length === 1) {
+        pendingEvidenceRequests.delete(project.session_id);
+        setJobRecovery(null);
+      } else setJobRecovery(pending ?? null);
       setExplanationJob(job);
+      const needsOutput = job?.status === "succeeded" && (recovered.length === 1 || (job.kind === "explanation_generation" && explanation?.explanation_id !== job.output.explanation_id) || (job.kind === "explanation_check" && explanationCheck?.check_id !== job.output.check_id));
+      setExplanationJobPollError(job?.error?.startsWith("JOB_OUTCOME_UNCERTAIN") ? ui("Job outcome uncertain. Inspect saved evidence.", "Исход задачи не подтверждён. Проверьте сохранённые результаты.") : needsOutput ? ui("Recover the saved job result.", "Откройте сохранённый результат задачи.") : null);
       setExplanationJobHydrationStatus(job ? "available" : "none");
     }).catch((reason: unknown) => {
       if (!active) return;
@@ -608,25 +632,74 @@ export function EvidenceWorkspace({
     } finally { conditionDemoActionInFlightRef.current = false; setBusy(false); }
   }
 
+  function matchesEvidenceRequest(job: ProductJob, pending: EvidenceJobRecovery) {
+    return job.kind === pending.kind && job.execution_backend_key === pending.backend
+      && canonicalJson(job.request) === canonicalJson(pending.request);
+  }
+
+  function acceptEvidenceJob(job: ProductJob) {
+    knownEvidenceJobIds.current = [...new Set([...knownEvidenceJobIds.current, job.job_id])];
+    pendingEvidenceRequests.delete(project.session_id);
+    setJobRecovery(null);
+    setExplanationJob(job);
+    setExplanationJobHydrationStatus("available");
+    setExplanationJobHydrationError(null);
+    setExplanationJobPollError(null);
+  }
+
+  async function lookupEvidenceJob(pending: EvidenceJobRecovery) {
+    const jobs = await studioApi.listPosthocExplanationJobs(project.session_id);
+    const matches = jobs.filter(item => !pending.before.includes(item.job_id) && matchesEvidenceRequest(item, pending));
+    if (matches.length !== 1) throw new Error(ui("No unique new job could be recovered. Do not resubmit while the outcome is uncertain.", "Не найдена единственная новая задача. Повторный запуск заблокирован до выяснения результата."));
+    acceptEvidenceJob(matches[0]);
+    return matches[0];
+  }
+
+  async function recoverEvidenceJob() {
+    if (!jobRecovery || explanationJobActionInFlightRef.current) return;
+    explanationJobActionInFlightRef.current = true;
+    setBusy(true); setError(null);
+    try { await completeExplanationJob(await lookupEvidenceJob(jobRecovery)); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { explanationJobActionInFlightRef.current = false; setBusy(false); }
+  }
+
+  async function submitEvidenceJob(pending: EvidenceJobRecovery, start: () => Promise<ProductJob>) {
+    const outstanding = pendingEvidenceRequests.get(project.session_id);
+    if (outstanding) {
+      setJobRecovery(outstanding);
+      throw new Error(ui("Recover the outstanding request first.", "Сначала восстановите ранее отправленную задачу."));
+    }
+    pendingEvidenceRequests.set(project.session_id, pending);
+    setJobRecovery(pending);
+    let job: ProductJob;
+    try {
+      job = await start();
+      if (!matchesEvidenceRequest(job, pending)) throw new Error(ui("Saved job does not match the request.", "Сохранённая задача не соответствует запросу."));
+      acceptEvidenceJob(job);
+    } catch (reason) {
+      // An HTTP rejection with a definite client error did not acknowledge a
+      // job. Network failures and server errors require lookup, not retry.
+      if (reason instanceof ProductApiError && reason.status < 500 && reason.status !== 408) {
+        pendingEvidenceRequests.delete(project.session_id); setJobRecovery(null);
+        throw reason;
+      }
+      job = await lookupEvidenceJob(pending);
+    }
+    await completeExplanationJob(job);
+  }
+
   async function generate() {
+    if (jobRecovery || project.read_only || !selectableMethods.includes(method)) return;
     if (explanationJobActionInFlightRef.current || !run || explanationJobHydrationStatus === "loading" || explanationJobHydrationStatus === "error" || explanationJobPollError || explanationJob && ["queued", "running"].includes(explanationJob.status)) return;
     explanationJobActionInFlightRef.current = true;
-    setBusy(true);
-    setError(null);
-    let job: ProductJob | null = null;
+    setBusy(true); setError(null);
     try {
-      job = await studioApi.startPosthocExplanationJob(project.session_id, run.run_id, numericSample(), method, executionBackendKey);
-      setExplanationJob(job);
-      setExplanationJobHydrationStatus("available");
-      setExplanationJobHydrationError(null);
-      setExplanationJobPollError(null);
-      await completeExplanationJob(job);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      explanationJobActionInFlightRef.current = false;
-      setBusy(false);
-    }
+      const values = numericSample();
+      const pending: EvidenceJobRecovery = { kind: "explanation_generation", request: { run_id: run.run_id, sample: values, method }, backend: executionBackendKey, before: [...knownEvidenceJobIds.current] };
+      await submitEvidenceJob(pending, () => studioApi.startPosthocExplanationJob(project.session_id, run.run_id, values, method, executionBackendKey));
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { explanationJobActionInFlightRef.current = false; setBusy(false); }
   }
 
   async function completeExplanationJob(initialJob: ProductJob) {
@@ -635,6 +708,7 @@ export function EvidenceWorkspace({
       await new Promise((resolve) => window.setTimeout(resolve, 100));
       try {
         job = await studioApi.getPosthocExplanationJob(project.session_id, job.job_id);
+        if (job.job_id !== initialJob.job_id) throw new Error(ui("Unexpected saved job identity.", "Идентификатор задачи не совпадает."));
       } catch (reason) {
         setExplanationJobPollError(reason instanceof Error ? reason.message : "Could not read the persisted explanation job status.");
         throw reason;
@@ -645,10 +719,15 @@ export function EvidenceWorkspace({
       setExplanationJobPollError("This job is still active. Resume this exact saved job instead of starting another one.");
       return;
     }
-    if (job.status !== "succeeded") throw new Error(job.error ?? job.message ?? "Explanation evidence job did not complete successfully.");
+    if (job.status !== "succeeded") {
+      if (job.error?.startsWith("JOB_OUTCOME_UNCERTAIN")) setExplanationJobPollError(ui("Job outcome uncertain. Inspect saved evidence; do not repeat automatically.", "Исход задачи не подтверждён. Проверьте сохранённые результаты, не повторяйте расчёт автоматически."));
+      throw new Error(job.error ?? job.message ?? ui("Explanation job did not complete.", "Задача не завершилась."));
+    }
     if (job.kind === "explanation_generation" && job.output.explanation_id) {
       try {
-        onExplanation(await studioApi.getExplanation(project.session_id, job.output.explanation_id));
+        const result = await studioApi.getExplanation(project.session_id, job.output.explanation_id);
+        if (result.explanation_id !== job.output.explanation_id || result.run_id !== job.request.run_id || (result.explainer_key ?? result.family) !== job.request.method || canonicalJson(result.sample) !== canonicalJson(job.request.sample)) throw new Error(ui("Saved explanation identity mismatch.", "Сохранённое объяснение не соответствует задаче."));
+        onExplanation(result);
       } catch (reason) {
         setExplanationJobPollError(reason instanceof Error ? reason.message : "The saved explanation output could not be loaded.");
         throw reason;
@@ -660,7 +739,12 @@ export function EvidenceWorkspace({
     }
     if (job.kind === "explanation_check" && job.output.check_id) {
       try {
-        onExplanationCheck(await studioApi.getExplanationCheck(project.session_id, job.output.check_id));
+        const result = await studioApi.getExplanationCheck(project.session_id, job.output.check_id);
+        if (result.check_id !== job.output.check_id || result.explanation_id !== job.request.explanation_id || result.validator_key !== job.request.validator_key) throw new Error(ui("Saved check identity mismatch.", "Сохранённая проверка не соответствует задаче."));
+        const source = await studioApi.getExplanation(project.session_id, result.explanation_id);
+        if (source.explanation_id !== result.explanation_id || source.run_id !== result.run_id) throw new Error(ui("Saved check source mismatch.", "Исходное объяснение не соответствует проверке."));
+        onExplanation(source);
+        onExplanationCheck(result);
       } catch (reason) {
         setExplanationJobPollError(reason instanceof Error ? reason.message : "The saved ExplanationCheck output could not be loaded.");
         throw reason;
@@ -689,24 +773,15 @@ export function EvidenceWorkspace({
   }
 
   async function check() {
+    if (jobRecovery || project.read_only) return;
     if (explanationJobActionInFlightRef.current || !explanation || explanationJobHydrationStatus === "loading" || explanationJobHydrationStatus === "error" || explanationJobPollError || explanationJob && ["queued", "running"].includes(explanationJob.status)) return;
     explanationJobActionInFlightRef.current = true;
-    setBusy(true);
-    setError(null);
-    let job: ProductJob | null = null;
+    setBusy(true); setError(null);
     try {
-      job = await studioApi.startExplanationCheckJob(project.session_id, explanation.explanation_id, validatorKey, executionBackendKey);
-      setExplanationJob(job);
-      setExplanationJobHydrationStatus("available");
-      setExplanationJobHydrationError(null);
-      setExplanationJobPollError(null);
-      await completeExplanationJob(job);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      explanationJobActionInFlightRef.current = false;
-      setBusy(false);
-    }
+      const pending: EvidenceJobRecovery = { kind: "explanation_check", request: { explanation_id: explanation.explanation_id, validator_key: validatorKey }, backend: executionBackendKey, before: [...knownEvidenceJobIds.current] };
+      await submitEvidenceJob(pending, () => studioApi.startExplanationCheckJob(project.session_id, explanation.explanation_id, validatorKey, executionBackendKey));
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { explanationJobActionInFlightRef.current = false; setBusy(false); }
   }
   async function cancelQueuedJob() {
     if (explanationJobCancelInFlightRef.current || !explanationJob || explanationJob.status !== "queued") return;
@@ -1118,9 +1193,10 @@ export function EvidenceWorkspace({
 
   return (
     <section className="evidence-workbench">
+      <WorkspaceSectionNav items={[...(hasExact ? [{ id: "mint-evidence-trace", label: ui("Exact trace", "Точная трасса") }] : []), { id: "mint-evidence-explanation", label: ui("Explanations", "Объяснения") }, { id: "mint-evidence-engineering", label: ui("Engineering checks", "Инженерные проверки") }, { id: "mint-evidence-advanced", label: ui("Export and evidence tools", "Экспорт и сводка проверок") }]}/>
       <div className="feature-toolbar">
         <div>
-          <span className="eyebrow">{ui("EVIDENCE WORKBENCH", "ДОКАЗАТЕЛЬСТВА")}</span>
+
           <h2>{ui("Computation evidence and post-hoc attribution", "Вычисления и объяснения")}</h2>
           <p>{ui("Exact computation, structural execution and post-hoc attribution remain separate scientific objects.", "Точный ход вычисления и объяснение модели показаны отдельно.")}</p>
         </div>
@@ -1131,7 +1207,7 @@ export function EvidenceWorkspace({
         </div>
       </div>
 
-      {project && run?.model_kind === "flat_neuro_fuzzy" && run.task === "regression" &&
+      {project && run?.model_kind === "flat_neuro_fuzzy" && run.task === "regression" && (run.model_spec.membership_kind ?? "gaussian") === "gaussian" &&
         <StrictExpertRules key={`${project.session_id}:${run.run_id}`} project={project} run={run} />}
 
       {treeEvidenceHydrationStatus === "loading" && <p role="status">{ui("Checking saved structural trace…", "Проверка сохранённой трассы…")}</p>}
@@ -1139,17 +1215,17 @@ export function EvidenceWorkspace({
       {treeEvidenceHydrationStatus === "error" && <div className="error" role="alert" data-testid="tree-evidence-hydration-error"><strong>{ui("Saved structural trace could not be verified.", "Не удалось проверить сохранённый путь вычисления.")}</strong><p>{treeEvidenceHydrationError}</p>{onRetryTreeEvidence && <Button view="outlined" onClick={onRetryTreeEvidence}>{ui("Retry structural trace", "Повторить загрузку пути")}</Button>}</div>}
 
       {hasExact && (
-        <section className="evidence-section">
+        <section className="evidence-section" id="mint-evidence-trace" tabIndex={-1}>
           <TraceWorkspace evaluation={evaluation} previousEvaluation={previousEvaluation} treeEvidence={treeEvidence} theme={theme} />
         </section>
       )}
 
-      <section className="evidence-section posthoc-panel">
+      <section className="evidence-section posthoc-panel" id="mint-evidence-explanation" tabIndex={-1}>
         <div className="feature-toolbar compact-toolbar">
           <div>
-            <span className="eyebrow">{ui("POST-HOC ATTRIBUTION", "ОБЪЯСНЕНИЕ ПРОГНОЗА")}</span>
+
             <h3>{method === "occlusion" ? ui("Train-reference occlusion", "Влияние признаков · Occlusion") : method === "integrated_gradients" ? ui("Integrated Gradients", "Интегрированные градиенты") : method === "gradient_shap" ? "GradientSHAP" : method === "tree_shap" ? "TreeSHAP" : ui("SHAP · permutation", "SHAP · перестановки")}</h3>
-            <p>{ui(`${method === "occlusion" ? "One feature at a time is replaced by its train-derived reference." : method === "integrated_gradients" ? "Gradients are integrated from a train-derived reference to the observed sample." : method === "gradient_shap" ? "Expected gradients use a deterministic train-only background." : method === "tree_shap" ? "TreeSHAP uses the persisted declarative tree ensemble and a deterministic train-only background." : "Permutation SHAP uses the persisted model through a deterministic train-only background."} This is not a causal effect or an exact trace.`, "Объяснение строится по сохранённой модели и обучающим данным. Это не причинный вывод.")}</p>
+            <p>{ui(`${method === "occlusion" ? "One feature at a time is replaced by its train-derived reference." : method === "integrated_gradients" ? "Gradients are integrated from a train-derived reference to the observed sample." : method === "gradient_shap" ? "Expected gradients use a deterministic train-only background." : method === "tree_shap" ? "TreeSHAP uses the persisted declarative tree ensemble and a deterministic train-only background." : "Permutation SHAP uses the persisted model through a deterministic train-only background."} This is not a causal effect or an exact trace.`, "Атрибуция по обучающим данным, не причинный вывод.")}</p>
           </div>
         </div>
         {explanationHydrationStatus === "loading" && <p role="status">{ui("Loading saved explanation…", "Загрузка объяснения…")}</p>}
@@ -1161,12 +1237,12 @@ export function EvidenceWorkspace({
           <>
             <label className="field-label evidence-method-select">{ui("Method", "Метод")}
               <select aria-label={ui("Explanation method", "Метод объяснения")} value={method} disabled={capabilityHydrationStatus !== "available"} onChange={(event) => setMethod(event.target.value)}>
-                {selectableMethods.map((candidate) => <option value={candidate} key={candidate}>{candidate === "occlusion" ? "Occlusion" : candidate === "shap" ? "SHAP · permutation" : candidate === "tree_shap" ? "TreeSHAP" : candidate === "integrated_gradients" ? "Integrated Gradients" : candidate === "gradient_shap" ? "GradientSHAP" : `${candidate} · runtime explainer`}</option>)}
+                {selectableMethods.map((candidate) => <option value={candidate} key={candidate}>{candidate === "occlusion" ? "Occlusion" : candidate === "shap" ? ui("SHAP · permutation", "SHAP · перестановки") : candidate === "tree_shap" ? "TreeSHAP" : candidate === "integrated_gradients" ? ui("Integrated Gradients", "Интегрированные градиенты") : candidate === "gradient_shap" ? "GradientSHAP" : `${candidate} · ${ui("runtime explainer", "метод адаптера")}`}</option>)}
               </select>
             </label>
             <div className="shap-methods" aria-label="Варианты SHAP">
               {([ ["shap", "SHAP · перестановки"], ["tree_shap", "TreeSHAP · деревья"], ["gradient_shap", "GradientSHAP · градиенты"] ] as const).map(([key, label]) => <Button key={key} view={method === key ? "action" : "outlined"} disabled={!selectableMethods.includes(key) || busy} onClick={() => setMethod(key)} title={selectableMethods.includes(key) ? "Выбрать метод" : "Этот метод недоступен для выбранной модели"}>{label}</Button>)}
-              <small>Доступность зависит от сохранённой модели. Неактивный метод не подменяется другим алгоритмом.</small>
+              <small>{ui("Methods depend on the saved model; unavailable methods are not substituted.", "Методы зависят от модели. Недоступные методы не заменяются.")}</small>
             </div>
             <details open={uiLanguage === "en"}><summary>{ui("Execution details", "Технические настройки")}</summary>            <label className="field-label evidence-method-select">{ui("Execution backend", "Среда выполнения")}<select aria-label={ui("Evidence execution backend", "Среда выполнения объяснения")} value={executionBackendKey} disabled={busy || project.read_only || runtimeCatalogHydrationStatus !== "available" || !executionBackends.length} onChange={(event) => setExecutionBackendKey(event.target.value)}>{executionBackends.map((backend) => <option key={backend.identity.key} value={backend.identity.key}>{backend.identity.key} · {backend.identity.provider}</option>)}</select></label></details>
             <details className="evidence-advanced-details">
@@ -1184,9 +1260,11 @@ export function EvidenceWorkspace({
             </details>
             {samplePipelineStatus === "loading" && <p role="status">{ui("Loading this run’s TRAIN-frozen categorical choices…", "Загрузка вариантов категорий для этой модели…")}</p>}
             {samplePipelineStatus === "error" && <div className="error" role="alert"><strong>{ui("Categorical evidence input is paused.", "Ввод категорий временно недоступен.")}</strong><p>{samplePipelineError}</p><Button view="outlined" onClick={() => setSamplePipelineReload((current) => current + 1)}>{ui("Retry categorical encoder", "Повторить загрузку категорий")}</Button></div>}
+
+            {jobRecovery && !busy && <div className="error" role="alert" data-testid="evidence-job-recovery">{ui("Request outcome uncertain; only recovery is available.", "Ответ на запрос не подтверждён. Повторный расчёт заблокирован.")} <Button view="outlined" disabled={busy} onClick={recoverEvidenceJob}>{ui("Find saved job", "Найти сохранённую задачу")}</Button></div>}
             <div className="evidence-actions">
-              <Button view="action" disabled={busy || project.read_only || !categoricalSampleReady || runtimeCatalogHydrationStatus !== "available" || !executionBackends.length || capabilityHydrationStatus !== "available" || selectableMethods.length === 0 || explanationJobHydrationStatus === "loading" || explanationJobHydrationStatus === "error" || !!explanationJobPollError || !!explanationJob && ["queued", "running"].includes(explanationJob.status)} onClick={generate} data-ruflex-action="explanation.generate">{busy ? ui("Generating…", "Построение…") : ui("Generate explanation", "Построить объяснение")}</Button>
-              <span className="property-description">{ui("Model", "Модель")}: {run.model_kind}</span>
+              <Button view="action" disabled={!!jobRecovery || busy || project.read_only || !categoricalSampleReady || runtimeCatalogHydrationStatus !== "available" || !executionBackends.length || capabilityHydrationStatus !== "available" || selectableMethods.length === 0 || explanationJobHydrationStatus === "loading" || explanationJobHydrationStatus === "error" || !!explanationJobPollError || !!explanationJob && ["queued", "running"].includes(explanationJob.status)} onClick={generate} data-ruflex-action="explanation.generate">{busy ? ui("Generating…", "Построение…") : ui("Generate explanation", "Построить объяснение")}</Button>
+              <span className="property-description">{ui("Model", "Модель")}: {ui(run.model_kind, ({flat_neuro_fuzzy:"ANFIS", deep_fuzzy_feature_learning:"Глубокая нейро-нечёткая модель", linear_regression:"Линейная регрессия", logistic_regression:"Логистическая регрессия", decision_tree:"Дерево решений", random_forest:"Случайный лес", gradient_boosting:"Градиентный бустинг", mlp:"Нейросеть MLP"} as Record<string,string>)[run.model_kind] ?? run.model_kind)}</span>
             </div>
             {capabilityNegotiation && <details className="evidence-advanced-details" data-testid="run-capability-negotiation"><summary>{ui("Method availability", "Доступность методов")}</summary><div className="property-list">{capabilityNegotiation.decisions.map((decision) => <div key={decision.capability}><span>{decision.capability.replaceAll("_", " ")}</span><span><StatusBadge tone={decision.status === "AVAILABLE" ? "success" : "info"}>{decision.status}</StatusBadge> {decision.detail}</span></div>)}</div></details>}
             {capabilityHydrationStatus === "loading" && <p role="status" data-testid="run-capability-loading">{ui("Checking explainer support for this exact run…", "Проверка доступных методов объяснения…")}</p>}
@@ -1197,15 +1275,15 @@ export function EvidenceWorkspace({
             {explanationJobHydrationStatus === "loading" && <p role="status" data-testid="explanation-job-loading">{ui("Loading saved explanation job…", "Загрузка сохранённой задачи…")}</p>}
             {explanationJobHydrationStatus === "none" && <p className="property-description" data-testid="explanation-job-empty">{ui("No saved explanation job is available.", "Сохранённых задач объяснения нет.")}</p>}
             {explanationJobHydrationStatus === "error" && <div className="error" role="alert" data-testid="explanation-job-hydration-error"><strong>{ui("Saved explanation job could not be verified; starting another operation is paused.", "Не удалось проверить задачу. Новый запуск временно недоступен.")}</strong><p>{explanationJobHydrationError}</p><Button view="outlined" onClick={() => setExplanationJobHydrationReload((current) => current + 1)}>{ui("Retry saved explanation job", "Повторить загрузку задачи")}</Button></div>}
-            {explanationJob && <div className="property-description" data-testid="explanation-job">{explanationJob.status === "succeeded" ? <><StatusBadge tone="success">{explanationJob.kind === "explanation_generation" ? ui("Explanation saved", "Объяснение сохранено") : ui("Check saved", "Проверка сохранена")}</StatusBadge><details className="evidence-job-details"><summary>{ui("Job details", "Сведения о задаче")}</summary><span>{explanationJob.status.toUpperCase()} · {explanationJob.execution_backend_key ?? "frozen execution backend"} · {explanationJob.message ?? "Persisted operation"} · job {explanationJob.job_id.slice(0, 12)}</span></details></> : <><StatusBadge tone={explanationJob.status === "failed" ? "danger" : "warning"}>{explanationJob.status.toUpperCase()}</StatusBadge> {explanationJob.execution_backend_key ?? "frozen execution backend"} · {explanationJob.message ?? "Persisted operation"} · job {explanationJob.job_id.slice(0, 12)}{explanationJob.error && ` · ${explanationJob.error}`}{explanationJob.status === "queued" && <Button view="flat" size="s" disabled={cancelingExplanationJob} onClick={cancelQueuedJob} data-ruflex-action="explanation.cancel">{cancelingExplanationJob ? "Cancelling…" : "Cancel queued job"}</Button>}</>}</div>}
-            {explanationJob && (["queued", "running"].includes(explanationJob.status) || !!explanationJobPollError) && <div className={explanationJobPollError ? "error" : "property-description"} role={explanationJobPollError ? "alert" : "status"} data-testid="explanation-job-resume">{explanationJobPollError ? <><strong>{explanationJob.status === "succeeded" ? "Saved job output needs recovery." : "Saved job status needs recovery."}</strong><p>{explanationJobPollError}</p></> : <span>{ui("This saved job is still active. New explanation/check jobs are paused to prevent duplicate work.", "Задача ещё выполняется. Новый запуск недоступен, чтобы не дублировать работу.")}</span>}<Button view="outlined" disabled={busy} onClick={resumeExplanationJob}>{explanationJob.status === "succeeded" ? "Recover saved job result" : "Resume saved job"}</Button></div>}
+            {explanationJob && <div className="property-description" data-testid="explanation-job" data-job-id={explanationJob.job_id} data-state={explanationJob.status}>{explanationJob.status === "succeeded" ? <><StatusBadge tone="success">{explanationJob.kind === "explanation_generation" ? ui("Explanation saved", "Объяснение сохранено") : ui("Check saved", "Проверка сохранена")}</StatusBadge><details className="evidence-job-details"><summary>{ui("Job details", "Сведения о задаче")}</summary><span>{uiStatus(explanationJob.status.toUpperCase())} · {explanationJob.execution_backend_key ?? ui("frozen execution backend", "Сохранённая среда выполнения")} · {uiEvidenceMessage(explanationJob.message ?? "Persisted operation")} · {ui("job", "задача")} {explanationJob.job_id.slice(0, 12)}</span></details></> : <><StatusBadge tone={explanationJob.status === "failed" ? "danger" : "warning"}>{uiStatus(explanationJob.status.toUpperCase())}</StatusBadge> {explanationJob.execution_backend_key ?? ui("frozen execution backend", "Сохранённая среда выполнения")} · {uiEvidenceMessage(explanationJob.message ?? "Persisted operation")} · {ui("job", "задача")} {explanationJob.job_id.slice(0, 12)}{explanationJob.error && ` · ${uiEvidenceMessage(explanationJob.error)}`}{explanationJob.status === "queued" && <Button view="flat" size="s" disabled={cancelingExplanationJob} onClick={cancelQueuedJob} data-ruflex-action="explanation.cancel">{cancelingExplanationJob ? ui("Cancelling…", "Отмена…") : ui("Cancel queued job", "Отменить ожидающую задачу")}</Button>}</>}</div>}
+            {explanationJob && (["queued", "running"].includes(explanationJob.status) || !!explanationJobPollError) && <div className={explanationJobPollError ? "error" : "property-description"} role={explanationJobPollError ? "alert" : "status"} data-testid="explanation-job-resume">{explanationJobPollError ? <><strong>{explanationJob.status === "succeeded" ? ui("Saved job output needs recovery.", "Нужно открыть сохранённый результат.") : ui("Saved job status needs recovery.", "Нужно проверить состояние задачи.")}</strong><p>{explanationJobPollError}</p></> : <span>{ui("This saved job is still active. New explanation/check jobs are paused to prevent duplicate work.", "Задача ещё выполняется. Новый запуск недоступен, чтобы не дублировать работу.")}</span>}<Button view="outlined" disabled={busy} onClick={resumeExplanationJob}>{explanationJob.status === "succeeded" ? ui("Recover saved job result", "Открыть сохранённый результат") : ui("Resume saved job", "Проверить состояние задачи")}</Button></div>}
           </>
         )}
         {error && <div className="error" role="alert">{error}</div>}
         {explanation && (
           <div className="evidence-explanation-result">
             {selectableMethods.includes(method) && explanation.family !== method && <p className="info-message" role="status">{ui("The saved chart belongs to another explanation method. Generate the selected method to update it.", "Ниже сохранён результат другого метода. Нажмите «Построить объяснение», чтобы получить результат выбранного метода.")}</p>}
-            <div className="evidence-explanation-summary"><strong>{ui("Explained model output", "Объясняемый выход модели")}: {explanation.prediction.toFixed(4)}</strong><span>{explanation.output_space}</span></div>
+            <div className="evidence-explanation-summary"><strong>{ui("Explained model output", "Объясняемый выход модели")}: {explanation.prediction.toFixed(4)}</strong><span>{uiEvidenceMessage(explanation.output_space)}</span></div>
             <AttributionChart explanation={explanation} />
             <details className="evidence-advanced-details" data-testid="explanation-technical-details">
               <summary>{ui("Values and scientific details", "Значения и научные подробности")}</summary>
@@ -1214,7 +1292,7 @@ export function EvidenceWorkspace({
                   <strong>{ui("Explanation contract", "Контракт объяснения")}</strong>
                   <div><span>{ui("Category", "Категория")}</span><code>{explanation.epistemic_category}</code></div>
                   <div><span>{ui("Method", "Метод")}</span><code>{explanation.method}</code></div>
-                  <div><span>{ui("Output space", "Шкала выхода")}</span><code>{explanation.output_space}</code></div>
+                  <div><span>{ui("Output space", "Шкала выхода")}</span><code>{uiEvidenceMessage(explanation.output_space)}</code></div>
                   {explanation.preprocessing_identity && <div><span>{ui("Preprocessing", "Подготовка данных")}</span><code>{explanation.preprocessing_identity.slice(0, 28)}…</code></div>}
                   {explanation.sample_identity && <div><span>{ui("Sample identity", "Пример данных")}</span><code>{explanation.sample_identity.slice(0, 28)}…</code></div>}
                   {explanation.base_value !== null && <div><span>{ui("Base value", "Базовый выход")}</span><code>{explanation.base_value.toFixed(6)}</code></div>}
@@ -1244,20 +1322,20 @@ export function EvidenceWorkspace({
       {explanation && (
         <section className="evidence-section">
           <div className="feature-toolbar compact-toolbar">
-            <div><span className="eyebrow">{ui("CHECK EXPLANATION", "ПРОВЕРКА ОБЪЯСНЕНИЯ")}</span><h3>{ui("Available technical checks", "Проверки сохранённого объяснения")}</h3></div>
-            <details open={uiLanguage === "en"}><summary>{ui("Execution details", "Технические настройки")}</summary>            <label className="field-label">{ui("Validator", "Проверяющий модуль")}<select aria-label={ui("Explanation validator", "Модуль проверки объяснения")} value={validatorKey} disabled={busy || project.read_only || runtimeCatalogHydrationStatus !== "available" || !runtimeValidators.length} onChange={(event) => setValidatorKey(event.target.value)}>{runtimeValidators.map((validator) => <option key={validator.identity.key} value={validator.identity.key}>{validator.identity.key} · {validator.identity.provider}</option>)}</select></label></details>
-            <Button view="outlined" disabled={busy || project.read_only || runtimeCatalogHydrationStatus !== "available" || !runtimeValidators.length || !executionBackends.length || explanationJobHydrationStatus === "loading" || explanationJobHydrationStatus === "error" || !!explanationJobPollError || !!explanationJob && ["queued", "running"].includes(explanationJob.status)} onClick={check} data-ruflex-action="explanation.check">{ui("Run explanation checks", "Проверить объяснение")}</Button>
+            <div><h3>{ui("Available technical checks", "Проверки сохранённого объяснения")}</h3></div>
+            <details open={uiLanguage === "en"}><summary>{ui("Execution details", "Технические настройки")}</summary>            <label className="field-label">{ui("Validator", "Проверяющий модуль")}<select aria-label={ui("Explanation validator", "Модуль проверки объяснения")} value={validatorKey} disabled={busy || !!jobRecovery || project.read_only || runtimeCatalogHydrationStatus !== "available" || !runtimeValidators.length} onChange={(event) => setValidatorKey(event.target.value)}>{runtimeValidators.map((validator) => <option key={validator.identity.key} value={validator.identity.key}>{validator.identity.key} · {validator.identity.provider}</option>)}</select></label></details>
+            <Button view="outlined" disabled={!!jobRecovery || busy || project.read_only || runtimeCatalogHydrationStatus !== "available" || !runtimeValidators.length || !executionBackends.length || explanationJobHydrationStatus === "loading" || explanationJobHydrationStatus === "error" || !!explanationJobPollError || !!explanationJob && ["queued", "running"].includes(explanationJob.status)} onClick={check} data-ruflex-action="explanation.check">{ui("Run explanation checks", "Проверить объяснение")}</Button>
           </div>
           {explanationCheck && explanationCheck.explanation_id !== explanation.explanation_id ? <div className="error" role="alert" data-testid="explanation-check-mismatch"><strong>{ui("Saved check belongs to a different explanation.", "Сохранённая проверка относится к другому объяснению.")}</strong><p>{ui("The persisted ExplanationCheck is not displayed as validation of the currently selected explanation.", "Эта проверка не подтверждает выбранное сейчас объяснение.")}</p></div> : explanationCheck ? (
             <div className="trace-card">
-              <div className="evidence-check-header"><strong>{ui("Check result", "Результат проверки")}</strong><span data-testid="explanation-check-status" data-status={explanationCheck.status}><StatusBadge tone={statusTone(explanationCheck.status)}>{explanationCheck.status === "PASSED_AVAILABLE_CHECKS" ? ui("Available checks passed", "Доступные проверки пройдены") : explanationCheck.status === "WARNING" ? ui("Checks have warnings", "Есть замечания") : ui("Checks failed", "Проверки не пройдены")}</StatusBadge></span></div>
+              <div className="evidence-check-header"><strong>{ui("Check result", "Результат проверки")}</strong><span data-testid="explanation-check-status" data-check-id={explanationCheck.check_id} data-status={explanationCheck.status}><StatusBadge tone={statusTone(explanationCheck.status)}>{explanationCheck.status === "PASSED_AVAILABLE_CHECKS" ? ui("Available checks passed", "Доступные проверки пройдены") : explanationCheck.status === "WARNING" ? ui("Checks have warnings", "Есть замечания") : ui("Checks failed", "Проверки не пройдены")}</StatusBadge></span></div>
               <p className="property-description">{ui("Technical checks assess the saved explanation; they do not establish causality.", "Технические проверки оценивают сохранённое объяснение, но не доказывают причинность.")}</p>
               <details className="evidence-advanced-details" data-testid="explanation-check-details"><summary>{ui("Show individual checks", "Показать отдельные проверки")}</summary>
                 {validatorPlugins.filter((plugin) => explanationCheck.checks.some((item) => item.validator_key === plugin.key)).map((plugin) => <p className="property-description" data-testid="validator-plugin" key={plugin.key}>Validator · {plugin.key} v{plugin.version} · {Object.entries(plugin.capabilities).filter(([, available]) => available).map(([key]) => key.replaceAll("_", " ")).join(", ")}</p>)}
                 {explanationCheck.checks.map((item) => (
                   <div className="evidence-check-detail" key={item.name}>
                     <span><strong>{item.category.replaceAll("_", " ")}</strong> · {item.name} · {item.detail}</span>
-                    <StatusBadge tone={statusTone(item.status)}>{item.status}</StatusBadge>
+                    <StatusBadge tone={statusTone(item.status)}>{uiStatus(item.status)}</StatusBadge>
                   </div>
                 ))}
                 <p>{explanationCheck.scientific_note}</p>
@@ -1267,14 +1345,14 @@ export function EvidenceWorkspace({
           ) : explanationCheckHydrationStatus === "error" ? <div className="error" role="alert" data-testid="explanation-check-hydration-error"><strong>{ui("Saved explanation check could not be verified.", "Не удалось проверить сохранённый результат.")}</strong><p>{explanationCheckHydrationError}</p>{onRetryExplanationCheck && <Button view="outlined" onClick={onRetryExplanationCheck}>{ui("Retry explanation check", "Повторить проверку")}</Button>}</div> : explanationCheckHydrationStatus === "loading" ? <p role="status">{ui("Loading saved explanation check…", "Загрузка проверки…")}</p> : <p className="property-description">{ui("Not checked yet. A generated explanation is not automatically validated.", "Проверка ещё не запускалась. Создание объяснения не подтверждает его корректность.")}</p>}
         </section>
       )}
-      <section className="evidence-section">
-        <div className="feature-toolbar compact-toolbar"><div><span className="eyebrow">{ui("BEHAVIOR SPECS", "ТРЕБОВАНИЯ К ПОВЕДЕНИЮ")}</span><h3>{ui("Revision-bound engineering checks", "Проверки конкретной версии модели")}</h3><p>{ui("Each execution binds to the persisted model artifact; PASS/FAIL is evidence, not a trust score.", "Задайте ожидаемый результат и проверьте выбранный пример.")}</p></div></div>
+      <section className="evidence-section" id="mint-evidence-engineering" tabIndex={-1}>
+        <div className="feature-toolbar compact-toolbar"><div><h3>{ui("Revision-bound engineering checks", "Проверки конкретной версии модели")}</h3><p>{ui("Each execution binds to the persisted model artifact; PASS/FAIL is evidence, not a trust score.", "Задайте ожидаемый результат и проверьте выбранный пример.")}</p></div></div>
         {behaviorSpecResultStatus === "loading" && <p role="status">{ui("Loading saved BehaviorSpec result and its exact specification…", "Загрузка сохранённой проверки…")}</p>}
         {behaviorSpecResultStatus === "none" && <p className="property-description" data-testid="behavior-result-empty">{ui("No saved BehaviorSpec result is available for this project.", "Проверка требований ещё не выполнялась.")}</p>}
         {behaviorSpecResultStatus === "error" && <div className="error" role="alert"><strong>{ui("Saved BehaviorSpec evidence could not be verified.", "Не удалось проверить сохранённое требование.")}</strong><p>{behaviorSpecResultError}</p>{onRetryBehaviorSpecResult && <Button view="outlined" onClick={onRetryBehaviorSpecResult}>{ui("Retry saved BehaviorSpec", "Повторить загрузку проверки")}</Button>}</div>}
         {(modelContextStatus === "idle" || modelContextStatus === "loading") && <p role="status" data-testid="behavior-model-context-loading">{ui("Checking saved FIS and training-run context before creating a requirement…", "Загрузка модели для создания требования…")}</p>}
         {modelContextStatus === "error" && <div className="error" role="alert" data-testid="behavior-model-context-error"><strong>{ui("Saved model context could not be verified; BehaviorSpec creation is paused.", "Не удалось проверить модель. Создание требования временно недоступно.")}</strong><p>{modelContextError ?? "The project is not assumed to have no model after a failed read."}</p>{onRetryModelContext && <Button view="outlined" onClick={onRetryModelContext}>{ui("Retry saved model context", "Повторить загрузку модели")}</Button>}</div>}
-        {modelContextStatus === "loaded" && !run && !fis && <EmptyState title="No model revision selected">{ui("Select a persisted training run or save a FIS revision to create a BehaviorSpec. Saved requirements remain inspectable below.", "Сначала выберите обученную модель или сохраните нечёткую модель. Ранее созданные требования доступны ниже.")}</EmptyState>}
+        {modelContextStatus === "loaded" && !run && !fis && <EmptyState title={ui("No model revision selected", "Модель не выбрана")}>{ui("Select a persisted training run or save a FIS revision to create a BehaviorSpec. Saved requirements remain inspectable below.", "Сначала выберите обученную модель или сохраните нечёткую модель. Ранее созданные требования доступны ниже.")}</EmptyState>}
         {modelContextStatus === "loaded" && (run || fis) && <>
           <label className="field-label">{ui("Model source", "Модель для проверки")}<select aria-label={ui("Behavior model source", "Модель для проверки")} value={behaviorSource} disabled={busy || !!behaviorSpecCreationRecoveryRequest} onChange={(event) => setBehaviorSource(event.target.value as "run" | "fis")}><option value="run" disabled={!run}>{ui("Training run", "Обученная модель")}</option><option value="fis" disabled={!fis}>{ui("Saved FIS revision", "Сохранённая нечёткая модель")}</option></select></label>
           {behaviorSource === "fis" && fis && <><p className="property-description">FIS {fis.name} · exact saved semantic revision {fis.semantic_hash ?? "not saved"}</p>{!fis.semantic_hash && <p className="error" role="alert">{ui("Save this FIS revision before creating a BehaviorSpec.", "Сохраните нечёткую модель перед созданием требования.")}</p>}<div className="evidence-sample-grid">{fis.inputs.map((input) => <label className="field-label" key={`behavior-fis-${input.name}`}>Primary {input.name}<input aria-label={`Behavior input ${input.name}`} type="number" min={input.minimum} max={input.maximum} value={fisSample[input.name] ?? ""} disabled={busy || !!behaviorSpecCreationRecoveryRequest} onChange={(event) => setFisSample((current) => ({ ...current, [input.name]: event.target.value }))} /></label>)}</div></>}
@@ -1293,11 +1371,11 @@ export function EvidenceWorkspace({
           <details open={uiLanguage === "en"}><summary>{ui("Compare model revisions", "Сравнить версии модели")}</summary>          {lineageBehaviorComparison && <div className="trace-card" data-testid="behavior-revision-comparison"><div className="evidence-check-header"><strong>{ui("Persisted revision comparison", "Сравнение версий модели")}</strong><StatusBadge tone={lineageBehaviorComparison.regression_detected ? "danger" : "info"}>{lineageBehaviorComparison.transition.replaceAll("_", " ")}</StatusBadge></div><p>{lineageBehaviorComparison.regression_detected ? "A PASS-to-FAIL transition was retained as regression evidence." : "No PASS-to-FAIL regression was observed in this transition."}</p><small>Baseline {lineageBehaviorComparison.baseline_result_id.slice(0, 12)} · candidate {lineageBehaviorComparison.candidate_result_id.slice(0, 12)} · {lineageBehaviorComparison.requirement_identity.slice(0, 16)}</small><p>{lineageBehaviorComparison.scientific_note}</p></div>}
           <section className="trace-card"><strong>{ui("Revision transition", "Изменение результата")}</strong><p>{ui("Compare two executions of the exact same persisted behavior requirement across model or FIS revisions. A PASS → FAIL transition is retained as regression evidence.", "Сравните одно и то же требование для двух версий модели. Переход от выполнения к нарушению будет показан как ухудшение.")}</p>{behaviorResultsHydrationStatus === "loading" && <p role="status" data-testid="behavior-results-loading">{ui("Loading saved BehaviorSpec results…", "Загрузка результатов требований…")}</p>}{behaviorResultsHydrationStatus === "error" && <div className="error" role="alert" data-testid="behavior-results-hydration-error"><strong>{ui("Saved BehaviorSpec results could not be verified; comparison is paused.", "Не удалось проверить результаты. Сравнение временно недоступно.")}</strong><p>{behaviorResultsHydrationError}</p><Button view="outlined" onClick={() => setBehaviorResultsHydrationReload((current) => current + 1)}>{ui("Retry BehaviorSpec results", "Повторить загрузку результатов")}</Button></div>}<div className="training-config-grid"><label className="field-label">{ui("Baseline result", "Исходный результат")}<select aria-label="Behavior baseline result" disabled={!!behaviorComparisonRecoveryPair} value={baselineBehaviorResultId} onChange={(event) => setBaselineBehaviorResultId(event.target.value)}><option value="">{ui("Choose result", "Выберите результат")}</option>{behaviorResults.map((item) => <option key={item.result_id} value={item.result_id}>{item.result_id.slice(0, 8)} · {item.status}</option>)}</select></label><label className="field-label">{ui("Candidate result", "Новый результат")}<select aria-label="Behavior candidate result" disabled={!!behaviorComparisonRecoveryPair} value={candidateBehaviorResultId} onChange={(event) => setCandidateBehaviorResultId(event.target.value)}><option value="">{ui("Choose result", "Выберите результат")}</option>{behaviorResults.map((item) => <option key={item.result_id} value={item.result_id}>{item.result_id.slice(0, 8)} · {item.status}</option>)}</select></label></div><Button view="outlined" disabled={busy || !!behaviorComparisonRecoveryPair || project.read_only || behaviorResultsHydrationStatus !== "available" || behaviorComparisonHydrationStatus === "loading" || behaviorComparisonHydrationStatus === "error" || !baselineBehaviorResultId || !candidateBehaviorResultId || baselineBehaviorResultId === candidateBehaviorResultId} onClick={compareBehaviorRevisions} data-ruflex-action="behavior.revision.compare">{ui("Compare revisions", "Сравнить версии")}</Button>{behaviorComparisonRecoveryPair && <div className="error" role="alert" data-testid="behavior-comparison-recovery"><strong>{ui("Comparison outcome is uncertain; resolve this exact result pair before changing it.", "Результат сравнения не подтверждён. Сначала найдите сохранённое сравнение.")}</strong><p>{behaviorComparisonRecoveryError}</p><Button view="outlined" disabled={busy} onClick={recoverBehaviorRevisionComparison}>{ui("Retry saved comparison lookup", "Найти сохранённое сравнение")}</Button>{behaviorComparisonRecoveryNotFound && <Button view="outlined" disabled={busy} onClick={explicitlyRestartBehaviorRevisionComparison}>{ui("Repeat comparison explicitly", "Повторить сравнение")}</Button>}</div>}{behaviorComparisonHydrationStatus === "loading" && <p role="status" data-testid="behavior-comparison-loading">{ui("Loading saved revision comparison…", "Загрузка сравнения версий…")}</p>}{behaviorComparisonHydrationStatus === "none" && <p className="property-description" data-testid="behavior-comparison-empty">{ui("No saved revision comparison is available.", "Версии ещё не сравнивали.")}</p>}{behaviorComparisonHydrationStatus === "error" && <div className="error" role="alert" data-testid="behavior-comparison-hydration-error"><strong>{ui("Saved revision comparison could not be verified; creating another comparison is paused.", "Не удалось проверить сравнение версий. Новое сравнение пока недоступно.")}</strong><p>{behaviorComparisonHydrationError}</p><Button view="outlined" onClick={() => setBehaviorComparisonHydrationReload((current) => current + 1)}>{ui("Retry saved revision comparison", "Повторить загрузку сравнения")}</Button></div>}{behaviorComparison && <p data-testid="behavior-revision-comparison"><strong>{behaviorComparison.transition.replaceAll("_", " ")}</strong> · {behaviorComparison.regression_detected ? "regression retained as evidence" : "no PASS-to-FAIL regression in this transition"}</p>}</section></details>
       </section>
-      <details className="evidence-advanced-details" open={uiLanguage === "en"}><summary>{ui("Additional evidence tools", "Дополнительно: сводка проверок, экспорт и сравнение запусков")}</summary>      <section className="evidence-section"><div className="feature-toolbar compact-toolbar"><div><span className="eyebrow">{ui("CONDITION MONITORING DEMO", "ПРИМЕР ПРОВЕРКИ ТЕЛЕМЕТРИИ")}</span><h3>Telemetry decision support with review and scope safeguards</h3><p>Telemetry → frozen class/selective policy → scope → explanation check → AssuranceCase → VerificationBundle → ACCEPT / REVIEW / OUT-OF-SCOPE. This is not targeting or actuator control.</p></div><Button view="action" disabled={busy || project.read_only || !run || !selectivePolicy || !!demoRecoveryRequest || !["none", "available"].includes(demoHydrationStatus) || generalizationHydrationStatus === "loading" || generalizationHydrationStatus === "error" || generalizationHydrationStatus === "idle"} onClick={runConditionDemo} data-ruflex-action="condition_demo.run">Run telemetry demonstration</Button></div>{demoRecoveryRequest && <div className="error" role="alert" data-testid="condition-demo-recovery"><strong>Demonstration request outcome is uncertain; resolve its exact saved inputs and policy first.</strong><p>{demoRecoveryError}</p><Button view="outlined" disabled={busy} onClick={recoverConditionDemo}>Retry saved demo lookup</Button>{demoRecoveryNotFound && <Button view="outlined" disabled={busy} onClick={explicitlyRestartConditionDemo}>Rerun saved demo explicitly</Button>}</div>}{demoHydrationStatus === "loading" && <p role="status" data-testid="condition-demo-loading">Loading saved condition-monitoring evidence…</p>}{demoHydrationStatus === "none" && <p className="property-description" data-testid="condition-demo-empty">No saved condition-monitoring result is available.</p>}{demoHydrationStatus === "error" && <div className="error" role="alert" data-testid="condition-demo-hydration-error"><strong>Saved condition-monitoring evidence could not be verified; another demonstration is paused.</strong><p>{demoHydrationError}</p><Button view="outlined" onClick={() => setDemoHydrationReload((current) => current + 1)}>Retry condition-monitoring evidence</Button></div>}{generalizationHydrationStatus === "loading" && <p role="status">Resolving the saved GeneralizationContract before scope-aware review…</p>}{generalizationHydrationStatus === "none" && <p className="property-description">No GeneralizationContract is saved; this demonstration will report scope as undeclared.</p>}{generalizationHydrationStatus === "error" && <div className="error" role="alert" data-testid="evidence-generalization-hydration-error"><strong>Saved GeneralizationContract could not be verified; the scope-aware demonstration is paused.</strong><p>{generalizationHydrationError}</p>{onRetryGeneralization && <Button view="outlined" onClick={onRetryGeneralization}>Retry GeneralizationContract</Button>}</div>}{!selectivePolicy && <p className="property-description">A validation-derived selective policy is required before this demonstration can make an ACCEPT/REVIEW decision.</p>}{demo && <div className="trace-card" data-testid="condition-monitoring-demo"><StatusBadge tone={demo.decision === "ACCEPT" ? "success" : demo.decision === "OUT_OF_SCOPE" ? "danger" : "warning"}>{demo.decision}</StatusBadge><p>Class {demo.predicted_class} · probability {demo.probability.toFixed(4)} · confidence {demo.confidence.toFixed(4)} · scope {demo.scope_disposition}</p><small className="mono">Explanation {demo.explanation_id?.slice(0, 12)} · check {demo.explanation_check_id?.slice(0, 12)} · AssuranceCase {demo.assurance_id?.slice(0, 12)} · VerificationBundle {demo.verification_bundle_sha256?.slice(0, 12)}</small><p>{demo.explanation_note}</p><small>{demo.safety_note}</small></div>}</section>
-      <section className="evidence-section"><div className="feature-toolbar compact-toolbar"><div><span className="eyebrow">{ui("ASSURANCE CASE", "СВОДКА ПРОВЕРОК")}</span><h3>{ui("Independent evidence gates and qualified claims", "Сводка выполненных проверок")}</h3><p>{ui("No universal trust score is produced.", "Это сводка результатов, а не универсальный рейтинг надёжности.")}</p></div><Button view="action" disabled={busy || project.read_only || evidenceOperationPending} onClick={buildAssurance} data-ruflex-action="assurance.create">{busy ? "Building…" : "Build AssuranceCase"}</Button></div>{evidenceOperationPending && <div className={evidenceOperationPollError ? "error" : "property-description"} role={evidenceOperationPollError ? "alert" : "status"} data-testid="evidence-operation-resume"><strong>{evidenceOperationJob?.kind.replaceAll("_", " ")} · job {evidenceOperationJob?.job_id.slice(0, 12)}</strong>{evidenceOperationPollError ? <p>{evidenceOperationPollError}</p> : <p>This persisted evidence operation is still active; duplicate evidence jobs are paused.</p>}<Button view="outlined" disabled={busy} onClick={resumeEvidenceOperation}>Resume saved evidence job</Button></div>}{assuranceHydrationStatus === "loading" && <p role="status">Loading saved AssuranceCase…</p>}{assuranceHydrationStatus === "none" && !assurance && <p className="property-description" data-testid="assurance-empty">No saved AssuranceCase is available for this project.</p>}{assuranceHydrationStatus === "error" && <div className="error" role="alert"><strong>Saved AssuranceCase could not be verified.</strong><p>{assuranceHydrationError}</p>{onRetryAssurance && <Button view="outlined" onClick={onRetryAssurance}>Retry AssuranceCase</Button>}</div>}{assurance && <div className="trace-card" data-testid="assurance-case"><p>{assurance.scientific_note}</p><div className="data-table-wrap"><table className="data-table"><thead><tr><th>{ui("gate", "Проверка")}</th><th>{ui("status", "Результат")}</th><th>{ui("evidence / risk", "Основание и ограничения")}</th></tr></thead><tbody>{assurance.gates.map((gate) => <tr key={gate.key}><td>{gate.key.replaceAll("_", " ")}</td><td><StatusBadge tone={gate.status === "PASS" ? "success" : gate.status === "FAIL" ? "danger" : "warning"}>{gate.status}</StatusBadge></td><td>{gate.evidence.join(", ") || gate.risk || "—"}</td></tr>)}</tbody></table></div>{assurance.claims.length > 0 && <div className="assurance-claims"><strong>{ui("Claim graph", "Выводы и основания")}</strong>{assurance.claims.map((claim) => <div className="property-description" key={claim.claim_id}><StatusBadge tone={claim.status === "SUPPORTED" ? "success" : claim.status === "UNSUPPORTED" ? "danger" : "warning"}>{claim.status}</StatusBadge><p>{claim.statement}</p><small>Evidence: {claim.evidence_ids.join(", ")}</small>{claim.limitations.map((limitation) => <small key={limitation}>Limitation: {limitation}</small>)}</div>)}</div>}{assurance.unresolved_risks.map((risk) => <p className="property-description" key={risk}>Unresolved risk · {risk}</p>)}</div>}</section>
-      <section className="evidence-section"><div className="feature-toolbar compact-toolbar"><div><span className="eyebrow">{ui("VERIFICATION BUNDLE", "ЭКСПОРТ РЕЗУЛЬТАТОВ")}</span><h3>{ui("Inspection-first evidence export", "Экспорт сохранённых результатов")}</h3><p>{ui("Exports declarative evidence and checksums; it excludes executable code, pickle/joblib, raw datasets, credentials, caches and node_modules.", "В архив попадут результаты и сведения об их происхождении. Исполняемый код, исходные данные и пароли не включаются.")}</p></div><Button view="outlined" disabled={busy || project.read_only || !assurance || evidenceOperationPending} onClick={exportBundle} data-ruflex-action="bundle.export">{ui("Export and validate bundle", "Экспортировать и проверить архив")}</Button></div>{verificationBundleRecord && <div className="trace-card" data-testid="verification-bundle-record"><div className="evidence-check-header"><strong>{ui("Persisted VerificationBundle", "Сохранённый архив результатов")}</strong><StatusBadge tone="info">{ui("inspection first", "для просмотра")}</StatusBadge></div><p>{verificationBundleRecord.entry_count} declarative entries · SHA-256 {verificationBundleRecord.sha256}</p><small>Manifest {verificationBundleRecord.manifest_sha256} · linked AssuranceCase {verificationBundleRecord.assurance_id}</small><div><Button view="outlined" disabled={bundleDownloadPending} onClick={downloadBundle} data-ruflex-action="bundle.download">{bundleDownloadPending ? "Checking bundle…" : "Download verified ZIP"}</Button></div>{bundleDownloadError && <p className="error" role="alert">Download unavailable: {bundleDownloadError}</p>}</div>}{bundle && <div className="trace-card" data-testid="verification-bundle"><p>{bundle.entry_count} inspection entries · SHA-256 {bundle.sha256}</p><small>{bundle.path}</small>{bundleValidation && <><div className="evidence-check-header"><strong>{ui("Portable validation", "Проверка архива")}</strong><StatusBadge tone={bundleValidation.status === "PASS" ? "success" : "danger"}>{bundleValidation.status}</StatusBadge></div><p>{bundleValidation.status === "PASS" ? `${bundleValidation.checked_entries} checksummed entries validated after export.` : bundleValidation.errors.join(" ")}</p>{bundleValidation.warnings.map((warning) => <p className="property-description" key={warning}>{warning}</p>)}</>}</div>}</section>
+      <details className="evidence-advanced-details" id="mint-evidence-advanced" tabIndex={-1} open={uiLanguage === "en"}><summary>{ui("Additional evidence tools", "Дополнительно: сводка проверок, экспорт и сравнение запусков")}</summary>      <section className="evidence-section"><div className="feature-toolbar compact-toolbar"><div><span className="eyebrow">{ui("CONDITION MONITORING DEMO", "ПРИМЕР ПРОВЕРКИ ТЕЛЕМЕТРИИ")}</span><h3>Telemetry decision support with review and scope safeguards</h3><p>Telemetry → frozen class/selective policy → scope → explanation check → AssuranceCase → VerificationBundle → ACCEPT / REVIEW / OUT-OF-SCOPE. This is not targeting or actuator control.</p></div><Button view="action" disabled={busy || project.read_only || !run || !selectivePolicy || !!demoRecoveryRequest || !["none", "available"].includes(demoHydrationStatus) || generalizationHydrationStatus === "loading" || generalizationHydrationStatus === "error" || generalizationHydrationStatus === "idle"} onClick={runConditionDemo} data-ruflex-action="condition_demo.run">Run telemetry demonstration</Button></div>{demoRecoveryRequest && <div className="error" role="alert" data-testid="condition-demo-recovery"><strong>Demonstration request outcome is uncertain; resolve its exact saved inputs and policy first.</strong><p>{demoRecoveryError}</p><Button view="outlined" disabled={busy} onClick={recoverConditionDemo}>Retry saved demo lookup</Button>{demoRecoveryNotFound && <Button view="outlined" disabled={busy} onClick={explicitlyRestartConditionDemo}>Rerun saved demo explicitly</Button>}</div>}{demoHydrationStatus === "loading" && <p role="status" data-testid="condition-demo-loading">Loading saved condition-monitoring evidence…</p>}{demoHydrationStatus === "none" && <p className="property-description" data-testid="condition-demo-empty">No saved condition-monitoring result is available.</p>}{demoHydrationStatus === "error" && <div className="error" role="alert" data-testid="condition-demo-hydration-error"><strong>Saved condition-monitoring evidence could not be verified; another demonstration is paused.</strong><p>{demoHydrationError}</p><Button view="outlined" onClick={() => setDemoHydrationReload((current) => current + 1)}>Retry condition-monitoring evidence</Button></div>}{generalizationHydrationStatus === "loading" && <p role="status">Resolving the saved GeneralizationContract before scope-aware review…</p>}{generalizationHydrationStatus === "none" && <p className="property-description">No GeneralizationContract is saved; this demonstration will report scope as undeclared.</p>}{generalizationHydrationStatus === "error" && <div className="error" role="alert" data-testid="evidence-generalization-hydration-error"><strong>Saved GeneralizationContract could not be verified; the scope-aware demonstration is paused.</strong><p>{generalizationHydrationError}</p>{onRetryGeneralization && <Button view="outlined" onClick={onRetryGeneralization}>Retry GeneralizationContract</Button>}</div>}{!selectivePolicy && <p className="property-description">A validation-derived selective policy is required before this demonstration can make an ACCEPT/REVIEW decision.</p>}{demo && <div className="trace-card" data-testid="condition-monitoring-demo"><StatusBadge tone={demo.decision === "ACCEPT" ? "success" : demo.decision === "OUT_OF_SCOPE" ? "danger" : "warning"}>{demo.decision}</StatusBadge><p>Class {demo.predicted_class} · probability {demo.probability.toFixed(4)} · confidence {demo.confidence.toFixed(4)} · scope {demo.scope_disposition}</p><small className="mono">Explanation {demo.explanation_id?.slice(0, 12)} · check {demo.explanation_check_id?.slice(0, 12)} · AssuranceCase {demo.assurance_id?.slice(0, 12)} · VerificationBundle {demo.verification_bundle_sha256?.slice(0, 12)}</small><p>{demo.explanation_note}</p><small>{demo.safety_note}</small></div>}</section>
+      <section className="evidence-section"><div className="feature-toolbar compact-toolbar"><div><h3>{ui("Independent evidence gates and qualified claims", "Сводка выполненных проверок")}</h3><p>{ui("No universal trust score is produced.", "Это сводка результатов, а не универсальный рейтинг надёжности.")}</p></div><Button view="action" disabled={busy || project.read_only || evidenceOperationPending} onClick={buildAssurance} data-ruflex-action="assurance.create">{busy ? ui("Building…", "Построение…") : ui("Build AssuranceCase", "Собрать сводку")}</Button></div>{evidenceOperationPending && <div className={evidenceOperationPollError ? "error" : "property-description"} role={evidenceOperationPollError ? "alert" : "status"} data-testid="evidence-operation-resume"><strong>{evidenceOperationJob?.kind.replaceAll("_", " ")} · job {evidenceOperationJob?.job_id.slice(0, 12)}</strong>{evidenceOperationPollError ? <p>{evidenceOperationPollError}</p> : <p>This persisted evidence operation is still active; duplicate evidence jobs are paused.</p>}<Button view="outlined" disabled={busy} onClick={resumeEvidenceOperation}>Resume saved evidence job</Button></div>}{assuranceHydrationStatus === "loading" && <p role="status">Loading saved AssuranceCase…</p>}{assuranceHydrationStatus === "none" && !assurance && <p className="property-description" data-testid="assurance-empty">No saved AssuranceCase is available for this project.</p>}{assuranceHydrationStatus === "error" && <div className="error" role="alert"><strong>Saved AssuranceCase could not be verified.</strong><p>{assuranceHydrationError}</p>{onRetryAssurance && <Button view="outlined" onClick={onRetryAssurance}>Retry AssuranceCase</Button>}</div>}{assurance && <div className="trace-card" data-testid="assurance-case"><p>{assurance.scientific_note}</p><div className="data-table-wrap"><table className="data-table"><thead><tr><th>{ui("gate", "Проверка")}</th><th>{ui("status", "Результат")}</th><th>{ui("evidence / risk", "Основание и ограничения")}</th></tr></thead><tbody>{assurance.gates.map((gate) => <tr key={gate.key}><td>{gate.key.replaceAll("_", " ")}</td><td><StatusBadge tone={gate.status === "PASS" ? "success" : gate.status === "FAIL" ? "danger" : "warning"}>{gate.status}</StatusBadge></td><td>{gate.evidence.join(", ") || gate.risk || "—"}</td></tr>)}</tbody></table></div>{assurance.claims.length > 0 && <div className="assurance-claims"><strong>{ui("Claim graph", "Выводы и основания")}</strong>{assurance.claims.map((claim) => <div className="property-description" key={claim.claim_id}><StatusBadge tone={claim.status === "SUPPORTED" ? "success" : claim.status === "UNSUPPORTED" ? "danger" : "warning"}>{claim.status}</StatusBadge><p>{claim.statement}</p><small>Evidence: {claim.evidence_ids.join(", ")}</small>{claim.limitations.map((limitation) => <small key={limitation}>Limitation: {limitation}</small>)}</div>)}</div>}{assurance.unresolved_risks.map((risk) => <p className="property-description" key={risk}>Unresolved risk · {risk}</p>)}</div>}</section>
+      <section className="evidence-section"><div className="feature-toolbar compact-toolbar"><div><h3>{ui("Inspection-first evidence export", "Экспорт сохранённых результатов")}</h3><p>{ui("Exports declarative evidence and checksums; it excludes executable code, pickle/joblib, raw datasets, credentials, caches and node_modules.", "В архив попадут результаты и сведения об их происхождении. Исполняемый код, исходные данные и пароли не включаются.")}</p></div><Button view="outlined" disabled={busy || project.read_only || !assurance || evidenceOperationPending} onClick={exportBundle} data-ruflex-action="bundle.export">{ui("Export and validate bundle", "Экспортировать и проверить архив")}</Button></div>{verificationBundleRecord && <div className="trace-card" data-testid="verification-bundle-record"><div className="evidence-check-header"><strong>{ui("Persisted VerificationBundle", "Сохранённый архив результатов")}</strong><StatusBadge tone="info">{ui("inspection first", "для просмотра")}</StatusBadge></div><p>{verificationBundleRecord.entry_count} declarative entries · SHA-256 {verificationBundleRecord.sha256}</p><small>Manifest {verificationBundleRecord.manifest_sha256} · linked AssuranceCase {verificationBundleRecord.assurance_id}</small><div><Button view="outlined" disabled={bundleDownloadPending} onClick={downloadBundle} data-ruflex-action="bundle.download">{bundleDownloadPending ? ui("Checking bundle…", "Проверка…") : ui("Download verified ZIP", "Скачать проверенный ZIP")}</Button></div>{bundleDownloadError && <p className="error" role="alert">Download unavailable: {bundleDownloadError}</p>}</div>}{bundle && <div className="trace-card" data-testid="verification-bundle"><p>{bundle.entry_count} inspection entries · SHA-256 {bundle.sha256}</p><small>{bundle.path}</small>{bundleValidation && <><div className="evidence-check-header"><strong>{ui("Portable validation", "Проверка архива")}</strong><StatusBadge tone={bundleValidation.status === "PASS" ? "success" : "danger"}>{bundleValidation.status}</StatusBadge></div><p>{bundleValidation.status === "PASS" ? `${bundleValidation.checked_entries} checksummed entries validated after export.` : bundleValidation.errors.join(" ")}</p>{bundleValidation.warnings.map((warning) => <p className="property-description" key={warning}>{warning}</p>)}</>}</div>}</section>
       <section className="evidence-section">
-        <div className="feature-toolbar compact-toolbar"><div><span className="eyebrow">{ui("EXHAUSTIVE LAB", "ПРОВЕРКА КОНЕЧНЫХ СОСТОЯНИЙ")}</span><h3>{ui("Finite structure and declared discrete-grid evidence", "Проверка конечного набора состояний")}</h3><p>{ui("Exactness applies only to the finite tree structure or the explicitly declared FIS grid—not to arbitrary continuous models.", "Перебираются только ветви дерева или заданная сетка нечёткой модели, не все возможные входы.")}</p></div></div>
+        <div className="feature-toolbar compact-toolbar"><div><h3>{ui("Finite structure and declared discrete-grid evidence", "Проверка конечного набора состояний")}</h3><p>{ui("Exactness applies only to the finite tree structure or the explicitly declared FIS grid—not to arbitrary continuous models.", "Перебираются только ветви дерева или заданная сетка нечёткой модели, не все возможные входы.")}</p></div></div>
         {exhaustiveHydrationStatus === "loading" && <p role="status">Loading saved exhaustive evidence…</p>}
         {exhaustiveHydrationStatus === "none" && <p className="property-description" data-testid="exhaustive-empty">No saved exhaustive evidence is available.</p>}
         {exhaustiveHydrationStatus === "error" && <div className="error" role="alert" data-testid="exhaustive-hydration-error"><strong>Saved exhaustive evidence could not be verified.</strong><p>{exhaustiveHydrationError}</p>{onRetryExhaustive && <Button view="outlined" onClick={onRetryExhaustive}>Retry exhaustive evidence</Button>}</div>}
@@ -1306,7 +1384,7 @@ export function EvidenceWorkspace({
         {exhaustive && <div className="trace-card" data-testid="exhaustive-result"><StatusBadge tone="info">{exhaustive.exactness_label}</StatusBadge><p>{exhaustive.scientific_note}</p><p>{exhaustive.state_count} enumerated states (preflight estimate {exhaustive.state_estimate}, limit {exhaustive.max_states}) · uncovered {exhaustive.uncovered_states.length} · dead rules on declared grid {exhaustive.dead_rules.length} · overlap states {exhaustive.conflict_states.length}</p>{exhaustive.kind === "decision_tree_structure" && <div className="data-table-wrap"><table className="data-table"><thead><tr><th>leaf</th><th>constraints</th></tr></thead><tbody>{exhaustive.paths.slice(0, 20).map((item, index) => <tr key={index}><td>{String(item.leaf_id)}</td><td>{Array.isArray(item.constraints) ? item.constraints.join("; ") : "—"}</td></tr>)}</tbody></table></div>}{exhaustive.uncovered_states.length > 0 && <p className="property-description">Uncovered/undefined declared states are retained as evidence; they are not silently filled.</p>}</div>}
       </section>
       <section className="evidence-section">
-        <div className="feature-toolbar compact-toolbar"><div><span className="eyebrow">{ui("CROSS-RUN EXPLANATION REPRODUCIBILITY", "СРАВНЕНИЕ ОБЪЯСНЕНИЙ")}</span><h3>{ui("Compare compatible frozen explanation evidence", "Сравнение сохранённых объяснений")}</h3><p>{ui("Prediction reproducibility and post-hoc explanation reproducibility are reported separately.", "Совпадение прогнозов и совпадение объяснений оцениваются отдельно.")}</p></div></div>
+        <div className="feature-toolbar compact-toolbar"><div><h3>{ui("Compare compatible frozen explanation evidence", "Сравнение сохранённых объяснений")}</h3><p>{ui("Prediction reproducibility and post-hoc explanation reproducibility are reported separately.", "Совпадение прогнозов и совпадение объяснений оцениваются отдельно.")}</p></div></div>
         {reproducibilityHydrationStatus === "loading" && <p role="status">Loading saved reproducibility analysis…</p>}
         {reproducibilityHydrationStatus === "none" && <p className="property-description" data-testid="reproducibility-empty">No saved cross-run reproducibility analysis is available.</p>}
         {reproducibilityHydrationStatus === "error" && <div className="error" role="alert" data-testid="reproducibility-hydration-error"><strong>Saved reproducibility analysis could not be verified.</strong><p>{reproducibilityHydrationError}</p>{onRetryReproducibility && <Button view="outlined" onClick={onRetryReproducibility}>Retry reproducibility analysis</Button>}</div>}

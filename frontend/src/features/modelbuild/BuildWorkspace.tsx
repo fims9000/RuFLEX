@@ -15,6 +15,8 @@ import {
   studioApi,
 } from "../../api";
 import { ChartSurface } from "../../charts/ChartSurface";
+import { WorkspaceSectionNav } from "../../components/WorkspaceSectionNav";
+import { WorkbenchMark } from "../../components/WorkbenchMark";
 import {
   Button,
   EmptyState,
@@ -22,7 +24,7 @@ import {
   TextInput,
 } from "../../components/StudioPrimitives";
 import { StudioTheme } from "../../design/tokens";
-import { ui } from "../../design/language";
+import { ui, uiLanguage } from "../../design/language";
 import { MembershipEditorCanvas } from "./MembershipEditorCanvas";
 import { exactFisEvaluationMatchesCurrent } from "./exactFisEvaluation";
 import { parseFisRunInputs } from "./fisRunInputs";
@@ -54,15 +56,16 @@ const familyParameters: Record<MembershipFunction["kind"], number> = {
   pi_shape: 4,
 };
 const familyLabel: Record<MembershipFunction["kind"], string> = {
-  triangular: "Triangle",
-  trapezoidal: "Trapezoid",
-  gaussian: "Gaussian",
-  bell: "Generalized bell",
-  sigmoid: "Sigmoid",
-  s_shape: "S-shape",
-  z_shape: "Z-shape",
-  pi_shape: "Pi-shape",
+  triangular: ui("Triangle", "Треугольная"),
+  trapezoidal: ui("Trapezoid", "Трапециевидная"),
+  gaussian: ui("Gaussian", "Гауссова"),
+  bell: ui("Generalized bell", "Колоколообразная"),
+  sigmoid: ui("Sigmoid", "Сигмоида"),
+  s_shape: ui("S-shape", "S-образная"),
+  z_shape: ui("Z-shape", "Z-образная"),
+  pi_shape: ui("Pi-shape", "П-образная"),
 };
+const operatorLabel = (value: string) => ui(value, ({min: "Минимум", product: "Произведение", lukasiewicz: "Лукасевич", hamacher: "Хамахер", einstein: "Эйнштейн", max: "Максимум", probabilistic_sum: "Вероятностная сумма", bounded_sum: "Ограниченная сумма"} as Record<string,string>)[value] ?? value);
 function cloneFis(fis: FISSpec): FISSpec {
   return structuredClone(fis);
 }
@@ -158,16 +161,18 @@ function responseSurfaceOption(surface: ResponseSurface): EChartsOption {
   const yValues = [...new Set(surface.samples.map((sample) => sample.y))];
   return {
     tooltip: { position: "top" },
-    grid: { left: 58, right: 30, top: 24, bottom: 52 },
-    xAxis: { type: "category", name: surface.x_variable, data: xValues.map((value) => value.toFixed(4)) },
-    yAxis: { type: "category", name: surface.y_variable, data: yValues.map((value) => value.toFixed(4)) },
+    grid: { left: 80, right: 24, top: 20, bottom: 110 },
+    xAxis: { type: "category", name: surface.x_variable, nameLocation: "middle", nameGap: 38, axisLabel: { hideOverlap: true, fontSize: 12 }, data: xValues.map((value) => value.toFixed(4)) },
+    yAxis: { type: "category", name: surface.y_variable, nameLocation: "middle", nameGap: 61, axisLabel: { hideOverlap: true, fontSize: 12 }, data: yValues.map((value) => value.toFixed(4)) },
     visualMap: {
       min: Math.min(...outputs),
       max: Math.max(...outputs),
       calculable: true,
       orient: "horizontal",
       left: "center",
-      bottom: 0,
+      bottom: 8,
+      itemWidth: 13,
+      itemHeight: 128,
     },
     series: [
       {
@@ -388,6 +393,11 @@ export function BuildWorkspace({
   const [recoveringExpertRefit, setRecoveringExpertRefit] = useState(false);
   const expertCorrectionActionInFlightRef = useRef(false);
   const [surface, setSurface] = useState<ResponseSurface | null>(null);
+  // Preserve the chart instance on unrelated editor renders. Undefined outputs
+  // remain gaps, never zero or interpolated values.
+  const surfaceOption = useMemo(() => surface && surface.samples.some((sample) => sample.output !== null)
+    ? responseSurfaceOption(surface) : null, [surface]);
+  const undefinedSurfaceCount = surface?.samples.filter((sample) => sample.output === null).length ?? 0;
   const [surfaceAxes, setSurfaceAxes] = useState<[string, string] | null>(null);
   const [surfaceLoading, setSurfaceLoading] = useState(false);
   const [surfaceError, setSurfaceError] = useState<string | null>(null);
@@ -1068,8 +1078,13 @@ export function BuildWorkspace({
         : "Canonical executable FIS saved with a semantic hash.");
       setFisSaveRecovery(null);
     } catch (reason) {
-      setFisSaveRecovery({ spec: requestedSpec, error: reason instanceof Error ? reason.message : "FIS save response was uncertain.", notFound: false });
-      setError(reason instanceof Error ? reason.message : "FIS save failed");
+      // PROJECT_BUSY is a definite pre-handler refusal, not an uncertain write.
+      if (reason instanceof ProductApiError && reason.code === "PROJECT_BUSY") {
+        setError(ui("Project is busy. No FIS was saved; retry when the operation finishes.", "Проект занят. Модель не сохранена; повторите после завершения операции."));
+      } else {
+        setFisSaveRecovery({ spec: requestedSpec, error: reason instanceof Error ? reason.message : "FIS save response was uncertain.", notFound: false });
+        setError(reason instanceof Error ? reason.message : "FIS save failed");
+      }
     } finally {
       saveFisInFlightRef.current = false;
       setSavingFis(false);
@@ -1255,10 +1270,12 @@ export function BuildWorkspace({
       setMessage("Exact fuzzy computation trace generated.");
       setFisEvaluationRecovery(null);
     } catch (reason) {
-      if (!project.read_only) setFisEvaluationRecovery({ fisId: working.fis_id, semanticHash: working.semantic_hash ?? "", inputs, error: reason instanceof Error ? reason.message : "FIS evaluation response was uncertain.", notFound: false });
-      setError(
-        reason instanceof Error ? reason.message : "FIS evaluation failed",
-      );
+      if (reason instanceof ProductApiError && reason.code === "PROJECT_BUSY") {
+        setError(ui("Project is busy. Inference was not submitted; retry when the operation finishes.", "Проект занят. Расчёт не запущен; повторите после завершения операции."));
+      } else {
+        if (!project.read_only) setFisEvaluationRecovery({ fisId: working.fis_id, semanticHash: working.semantic_hash ?? "", inputs, error: reason instanceof Error ? reason.message : "FIS evaluation response was uncertain.", notFound: false });
+        setError(reason instanceof Error ? reason.message : "FIS evaluation failed");
+      }
     } finally {
       fisEvaluationInFlightRef.current = false;
       setEvaluatingFis(false);
@@ -1303,7 +1320,7 @@ export function BuildWorkspace({
     } finally { fisEvaluationInFlightRef.current = false; setRecoveringFisEvaluation(false); endFisAction(); }
   }
   async function refreshSurface() {
-    if (!working || !surfaceAxes) return;
+    if (!working || !surfaceAxes || fisActionInFlightRef.current) return;
     const requestId = ++responseSurfaceRequestRef.current;
     const requestedSpec = working;
     const requestedAxes = surfaceAxes;
@@ -1360,6 +1377,13 @@ export function BuildWorkspace({
       setSurfaceLoading(false);
       return;
     }
+    if (fisActionBusy) {
+      // Invalidate any in-flight preview and defer the next one until explicit
+      // save/run/recovery ends. The request-owned server preview cannot block it.
+      responseSurfaceRequestRef.current += 1;
+      setSurfaceLoading(false);
+      return;
+    }
     const timer = window.setTimeout(() => {
       void refreshSurface();
     }, 250);
@@ -1367,7 +1391,7 @@ export function BuildWorkspace({
       window.clearTimeout(timer);
       responseSurfaceRequestRef.current += 1;
     };
-  }, [working, surfaceAxes, runInputs]);
+  }, [working, surfaceAxes, runInputs, fisActionBusy]);
   if (modelContextStatus === "idle" || modelContextStatus === "loading")
     return <section className="feature-workspace"><p role="status" data-testid="fis-model-context-loading">{ui("Checking saved FIS and training-run context before enabling model editing…", "Проверка сохранённой модели…")}</p></section>;
   if (modelContextStatus === "error")
@@ -1375,9 +1399,9 @@ export function BuildWorkspace({
   if (!working)
     return (
       <section className="feature-workspace">
-        <EmptyState title={ui("No FIS model", "Нет модели FIS")}>
-          {ui("Confirm a dataset, then create the first editable fuzzy model.", "Сохраните набор данных и создайте модель.")}
-        </EmptyState>
+        <div className="choice-heading"><WorkbenchMark kind="fis"/><EmptyState title={ui("No FIS model", "Нечёткая система FIS")}>
+          {ui("Confirm a dataset, then create the first editable fuzzy model.", "Создайте модель из сохранённых данных или импортируйте .fis.")}
+        </EmptyState></div>
         <div className="form-actions">
           {dataset && <Button
             view="action"
@@ -1389,7 +1413,7 @@ export function BuildWorkspace({
           </Button>}
           <input
             ref={importInputRef}
-            aria-label="MATLAB FIS file"
+            aria-label={ui("MATLAB FIS file", "Файл MATLAB FIS")}
             type="file"
             accept=".fis,text/plain"
             hidden
@@ -1404,10 +1428,10 @@ export function BuildWorkspace({
             {importingMatlabFis ? ui("Importing MATLAB FIS…", "Импорт .fis…") : ui("Import MATLAB .fis", "Импортировать .fis")}
           </Button>
         </div>
-        {fisImportRecovery && <div className="error" role="alert" data-testid="fis-import-recovery"><strong>MATLAB FIS import response is uncertain.</strong><p>{fisImportRecovery.error} The exact source is retained; retrying it will not create a duplicate imported revision.</p><Button view="outlined" disabled={retryingFisImport || importingMatlabFis || fisActionBusy} onClick={retrySameMatlabImport}>Retry exact MATLAB FIS import</Button></div>}
+        {fisImportRecovery && <div className="error" role="alert" data-testid="fis-import-recovery"><strong>{ui("MATLAB FIS import response is uncertain.", "Результат импорта MATLAB FIS не подтверждён.")}</strong><p>{fisImportRecovery.error}{ui(" The exact source is retained; retrying it will not create a duplicate imported revision.", " Исходный файл сохранён. Повторный запрос не создаст дубликат версии.")}</p><Button view="outlined" disabled={retryingFisImport || importingMatlabFis || fisActionBusy} onClick={retrySameMatlabImport}>{ui("Retry exact MATLAB FIS import", "Повторить запрос импорта")}</Button></div>}
         {compatibilityIssues.length > 0 && (
           <section className="compatibility-report">
-            <span className="eyebrow">MATLAB FIS COMPATIBILITY</span>
+            <span className="eyebrow">{ui("MATLAB FIS COMPATIBILITY", "Совместимость MATLAB FIS")}</span>
             {compatibilityIssues.map((issue, index) => (
               <p key={`${issue.source_construct}-${index}`}>
                 <strong>{issue.status}</strong> {issue.source_construct}: {issue.semantic_consequence}
@@ -1439,14 +1463,12 @@ export function BuildWorkspace({
     );
   return (
     <section className="feature-workspace fis-workspace">
+      <WorkspaceSectionNav items={[{ id: "mint-fis-structure", label: ui("Variables and membership", "Переменные и функции") }, { id: "mint-fis-run", label: ui("Operators and inference", "Операторы и вывод") }, { id: "mint-fis-rules", label: ui("Rules", "Правила") }, { id: "mint-fis-history", label: ui("Revisions", "Версии") }, { id: "mint-fis-canonical", label: ui("Structure", "Структура") }]}/>
       <div className="feature-toolbar">
         <div>
-          <span className="eyebrow">{ui("CANONICAL FUZZY DESIGNER", "РЕДАКТОР НЕЧЁТКОЙ МОДЕЛИ")}</span>
           <h2>{working.name}</h2>
-          <p className="mono">
-            {working.semantic_hash?.slice(0, 16)} · {working.system_type} ·
-            {ui("executable model", "исполняемая модель")}
-          </p>
+          <p>{ui(working.system_type, working.system_type === "mamdani" ? "Mamdani" : "Sugeno")} · {ui("executable model", "Нечёткая система")}</p>
+          <details open={uiLanguage === "en"}><summary>{ui("Model identity", "Сведения о модели")}</summary><code>{working.semantic_hash?.slice(0, 16)}</code></details>
         </div>
         <div className="form-actions">
           <Button
@@ -1468,7 +1490,7 @@ export function BuildWorkspace({
           <label>
             {ui("FIS family", "Тип FIS")}{" "}
             <select
-              aria-label="FIS family"
+              aria-label={ui("FIS family", "Тип FIS")}
               value={working.system_type}
               disabled={project.read_only}
               onChange={(event) =>
@@ -1476,7 +1498,7 @@ export function BuildWorkspace({
               }
             >
               <option value="mamdani">Mamdani</option>
-              <option value="sugeno">Type-1 Sugeno</option>
+              <option value="sugeno">{ui("Type-1 Sugeno", "Sugeno, тип 1")}</option>
             </select>
           </label>
           <Button view="outlined" disabled={project.read_only || !!fisImportRecovery || !!fisSaveRecovery || savingFis || recoveringFisSave || fisActionBusy} onClick={save} data-ruflex-action="fis.save_revision">
@@ -1484,7 +1506,7 @@ export function BuildWorkspace({
           </Button>
           <input
             ref={importInputRef}
-            aria-label="MATLAB FIS file"
+            aria-label={ui("MATLAB FIS file", "Файл MATLAB FIS")}
             type="file"
             accept=".fis,text/plain"
             hidden
@@ -1505,20 +1527,21 @@ export function BuildWorkspace({
             {ui("Run exact inference", "Вычислить результат")}
           </Button>
         </div>
-        {fisSaveRecovery && <div className="error" role="alert" data-testid="fis-save-recovery"><strong>FIS save response is uncertain; the exact revision has not been resubmitted.</strong><p>{fisSaveRecovery.error}</p><Button view="outlined" disabled={recoveringFisSave || fisActionBusy} onClick={recoverFisSave}>Retry exact FIS revision lookup</Button>{fisSaveRecovery.notFound && working && canonicalJson(fisSemanticPayload(working)) !== canonicalJson(fisSemanticPayload(fisSaveRecovery.spec)) && <Button view="outlined" disabled={recoveringFisSave || fisActionBusy} onClick={restorePendingFisSaveSnapshot}>Restore exact pending FIS copy</Button>}{fisSaveRecovery.notFound && <Button view="outlined" disabled={recoveringFisSave || project.read_only || !working || fisActionBusy || canonicalJson(fisSemanticPayload(working)) !== canonicalJson(fisSemanticPayload(fisSaveRecovery.spec))} onClick={explicitlyRepeatFisSave}>Explicitly repeat unchanged FIS save</Button>}</div>}
-        {fisImportRecovery && <div className="error" role="alert" data-testid="fis-import-recovery"><strong>MATLAB FIS import response is uncertain.</strong><p>{fisImportRecovery.error} The exact source is retained; retrying it will not create a duplicate imported revision.</p><Button view="outlined" disabled={retryingFisImport || importingMatlabFis || fisActionBusy} onClick={retrySameMatlabImport}>Retry exact MATLAB FIS import</Button></div>}
+        {fisSaveRecovery && <div className="error" role="alert" data-testid="fis-save-recovery"><strong>{ui("FIS save response is uncertain; the exact revision has not been resubmitted.", "Сохранение не подтверждено; повторная запись не выполнялась.")}</strong><p>{fisSaveRecovery.error}</p><Button view="outlined" disabled={recoveringFisSave || fisActionBusy} onClick={recoverFisSave}>{ui("Retry exact FIS revision lookup", "Найти сохранённую версию FIS")}</Button>{fisSaveRecovery.notFound && working && canonicalJson(fisSemanticPayload(working)) !== canonicalJson(fisSemanticPayload(fisSaveRecovery.spec)) && <Button view="outlined" disabled={recoveringFisSave || fisActionBusy} onClick={restorePendingFisSaveSnapshot}>{ui("Restore exact pending FIS copy", "Восстановить ожидающую сохранения копию")}</Button>}{fisSaveRecovery.notFound && <Button view="outlined" disabled={recoveringFisSave || project.read_only || !working || fisActionBusy || canonicalJson(fisSemanticPayload(working)) !== canonicalJson(fisSemanticPayload(fisSaveRecovery.spec))} onClick={explicitlyRepeatFisSave}>{ui("Explicitly repeat unchanged FIS save", "Повторить сохранение неизменённой FIS")}</Button>}</div>}
+        {fisImportRecovery && <div className="error" role="alert" data-testid="fis-import-recovery"><strong>{ui("MATLAB FIS import response is uncertain.", "Результат импорта MATLAB FIS не подтверждён.")}</strong><p>{fisImportRecovery.error}{ui(" The exact source is retained; retrying it will not create a duplicate imported revision.", " Исходный файл сохранён. Повторный запрос не создаст дубликат версии.")}</p><Button view="outlined" disabled={retryingFisImport || importingMatlabFis || fisActionBusy} onClick={retrySameMatlabImport}>{ui("Retry exact MATLAB FIS import", "Повторить запрос импорта")}</Button></div>}
       </div>
-      <div className="designer-grid">
+      <div className="designer-grid" id="mint-fis-structure" tabIndex={-1}>
         <aside className="variable-list">
           <h3>{ui("Variables", "Переменные")}</h3>
           {working.inputs.map((variable, index) => (
             <button
               className={index === selected ? "selected" : ""}
+              aria-pressed={index === selected}
               key={variable.name}
               onClick={() => setSelected(index)}
             >
               {variable.name}
-              <small>{variable.terms.length} terms</small>
+              <small>{ui(`${variable.terms.length} terms`, `${variable.terms.length} термов`)}</small>
             </button>
           ))}
           <div className="form-actions">
@@ -1526,44 +1549,32 @@ export function BuildWorkspace({
               view="outlined"
               disabled={project.read_only}
               onClick={addVariable}
-            >
-              Add input
-            </Button>
+            >{ui("Add input", "Добавить вход")}</Button>
             <Button
               view="outlined"
               disabled={project.read_only || working.inputs.length <= 1}
               onClick={removeVariable}
-            >
-              Remove
-            </Button>
+            >{ui("Remove", "Удалить")}</Button>
             <Button
               view="outlined"
               disabled={project.read_only}
               onClick={duplicateVariable}
-            >
-              Duplicate
-            </Button>
+            >{ui("Duplicate", "Дублировать")}</Button>
             <Button
               view="outlined"
               disabled={project.read_only || selected === 0}
               onClick={() => moveVariable(-1)}
-            >
-              Move up
-            </Button>
+            >{ui("Move up", "Вверх")}</Button>
             <Button
               view="outlined"
               disabled={
                 project.read_only || selected === working.inputs.length - 1
               }
               onClick={() => moveVariable(1)}
-            >
-              Move down
-            </Button>
+            >{ui("Move down", "Вниз")}</Button>
           </div>
-          <strong>Output</strong>
-          <label>
-            Name
-            <TextInput
+          <details className="fis-output-settings" open={uiLanguage === "en"}><summary>{ui("Output", "Выход")} · {working.output.name}</summary><div className="fis-output-fields">
+          <label>{ui("Name", "Название")}<TextInput
               value={working.output.name}
               disabled={project.read_only || working.output.locked}
               onUpdate={(value) =>
@@ -1573,11 +1584,9 @@ export function BuildWorkspace({
               }
             />
           </label>
-          <label>
-            Range
-            <span className="output-range-fields">
+          <label>{ui("Range", "Диапазон")}<span className="output-range-fields">
               <input
-                aria-label="Output minimum"
+                aria-label={ui("Output minimum", "Минимум выхода")}
                 type="number"
                 value={working.output.minimum}
                 disabled={project.read_only || working.output.locked}
@@ -1588,7 +1597,7 @@ export function BuildWorkspace({
                 }
               />
               <input
-                aria-label="Output maximum"
+                aria-label={ui("Output maximum", "Максимум выхода")}
                 type="number"
                 value={working.output.maximum}
                 disabled={project.read_only || working.output.locked}
@@ -1610,11 +1619,9 @@ export function BuildWorkspace({
                   next.output.locked = event.target.checked;
                 })
               }
-            />{" "}
-            Lock output
-          </label>
+            />{" "}{ui("Lock output", "Зафиксировать выход")}</label>
           <div className="output-term-summary">
-            <strong>Output terms</strong>
+            <strong>{ui("Output terms", "Термы выхода")}</strong>
             {working.output.terms.map((term, index) => (
               <div key={`${term.name}-${index}`}>
                 <TextInput
@@ -1674,9 +1681,7 @@ export function BuildWorkspace({
                   view="outlined"
                   disabled={project.read_only || working.output.locked}
                   onClick={() => duplicateOutputTerm(index)}
-                >
-                  Duplicate
-                </Button>
+                >{ui("Duplicate", "Дублировать")}</Button>
                 <Button
                   view="outlined"
                   disabled={
@@ -1698,9 +1703,7 @@ export function BuildWorkspace({
                         });
                     })
                   }
-                >
-                  Remove
-                </Button>
+                >{ui("Remove", "Удалить")}</Button>
               </div>
             ))}
             <Button
@@ -1710,15 +1713,14 @@ export function BuildWorkspace({
             >
                 {ui("Add output term", "Добавить терм выхода")}
             </Button>
-          </div>
+          </div></div></details>
         </aside>
         <section className="fis-main">
           {selectedVariable && chart && (
             <>
               <div className="inspector-heading">
                 <h3>{selectedVariable.name} · {ui("inspector", "свойства")}</h3>
-                <label>
-                  Locked{" "}
+                <label>{ui("Locked", "Зафиксировано")}{" "}
                   <input
                     type="checkbox"
                     checked={selectedVariable.locked}
@@ -1732,8 +1734,7 @@ export function BuildWorkspace({
                 </label>
               </div>
               <div className="variable-fields">
-                <label>
-                  Name{" "}
+                <label>{ui("Name", "Название")}{" "}
                   <TextInput
                     value={selectedVariable.name}
                     disabled={project.read_only || selectedVariable.locked}
@@ -1751,8 +1752,7 @@ export function BuildWorkspace({
                     }
                   />
                 </label>
-                <label>
-                  Min{" "}
+                <label>{ui("Min", "Минимум")}{" "}
                   <input
                     type="number"
                     value={selectedVariable.minimum}
@@ -1766,8 +1766,7 @@ export function BuildWorkspace({
                     }
                   />
                 </label>
-                <label>
-                  Max{" "}
+                <label>{ui("Max", "Максимум")}{" "}
                   <input
                     type="number"
                     value={selectedVariable.maximum}
@@ -1781,8 +1780,7 @@ export function BuildWorkspace({
                     }
                   />
                 </label>
-                <label>
-                  Units{" "}
+                <label>{ui("Units", "Единицы измерения")}{" "}
                   <TextInput
                     value={selectedVariable.units ?? ""}
                     disabled={project.read_only || selectedVariable.locked}
@@ -1793,10 +1791,8 @@ export function BuildWorkspace({
                     }
                   />
                 </label>
-                <label>
-                  Dataset feature
-                  <select
-                    aria-label="Dataset feature mapping"
+                <label>{ui("Dataset feature", "Признак данных")}<select
+                    aria-label={ui("Dataset feature mapping", "Связь с признаком данных")}
                     value={selectedVariable.dataset_feature ?? ""}
                     disabled={project.read_only || selectedVariable.locked}
                     onChange={(event) =>
@@ -1806,7 +1802,7 @@ export function BuildWorkspace({
                       })
                     }
                   >
-                    <option value="">Not mapped</option>
+                    <option value="">{ui("Not mapped", "Не задан")}</option>
                     {(dataset?.contract.feature_columns ?? []).map((feature) => (
                       <option key={feature} value={feature}>
                         {feature}
@@ -1822,12 +1818,10 @@ export function BuildWorkspace({
                     !selectedVariable.dataset_feature
                   }
                   onClick={resetSelectedRangeFromDataset}
-                >
-                  Reset range from dataset
-                </Button>
+                >{ui("Reset range from dataset", "Диапазон из данных")}</Button>
               </div>
               <ChartSurface
-                title="Membership overview"
+                title={ui("Membership overview", "Функции принадлежности")}
                 option={chart}
                 theme={theme}
               />
@@ -1857,9 +1851,7 @@ export function BuildWorkspace({
                               event.target.checked;
                           })
                         }
-                      />{" "}
-                      Lock term
-                    </label>
+                      />{" "}{ui("Lock term", "Зафиксировать терм")}</label>
                     <TextInput
                       aria-label={`${selectedVariable.name} term ${termIndex + 1} name`}
                       value={term.name}
@@ -1976,18 +1968,14 @@ export function BuildWorkspace({
                           next.inputs[selected].terms.splice(termIndex, 1),
                         )
                       }
-                    >
-                      Remove term
-                    </Button>
+                    >{ui("Remove term", "Удалить терм")}</Button>
                     <Button
                       view="outlined"
                       disabled={
                         project.read_only || selectedVariable.locked || term.locked
                       }
                       onClick={() => duplicateTerm(termIndex)}
-                    >
-                      Duplicate term
-                    </Button>
+                    >{ui("Duplicate term", "Дублировать терм")}</Button>
                     <Button
                       view="outlined"
                       disabled={
@@ -1996,9 +1984,7 @@ export function BuildWorkspace({
                         termIndex === 0
                       }
                       onClick={() => moveTerm(termIndex, -1)}
-                    >
-                      Move up
-                    </Button>
+                    >{ui("Move up", "Вверх")}</Button>
                     <Button
                       view="outlined"
                       disabled={
@@ -2007,9 +1993,7 @@ export function BuildWorkspace({
                         termIndex === selectedVariable.terms.length - 1
                       }
                       onClick={() => moveTerm(termIndex, 1)}
-                    >
-                      Move down
-                    </Button>
+                    >{ui("Move down", "Вниз")}</Button>
                   </div>
                 ))}
               </div>
@@ -2023,11 +2007,9 @@ export function BuildWorkspace({
             </>
           )}
         </section>
-        <aside className="fis-run-panel">
+        <aside className="fis-run-panel" id="mint-fis-run" tabIndex={-1}>
           <h3>{ui("Operators", "Операторы")}</h3>
-          <label>
-            T-norm
-            <select
+          <label>{ui("T-norm", "T-норма")}<select
               value={working.operators.and_operator}
               disabled={project.read_only}
               onChange={(e) =>
@@ -2040,14 +2022,12 @@ export function BuildWorkspace({
             >
               {["min", "product", "lukasiewicz", "hamacher", "einstein"].map(
                 (x) => (
-                  <option key={x}>{x}</option>
+                  <option key={x} value={x}>{operatorLabel(x)}</option>
                 ),
               )}
             </select>
           </label>
-          <label>
-            S-norm
-            <select
+          <label>{ui("S-norm", "S-норма")}<select
               value={working.operators.or_operator}
               disabled={project.read_only}
               onChange={(e) =>
@@ -2065,13 +2045,11 @@ export function BuildWorkspace({
                 "hamacher",
                 "einstein",
               ].map((x) => (
-                <option key={x}>{x}</option>
+                <option key={x} value={x}>{operatorLabel(x)}</option>
               ))}
             </select>
           </label>
-          <label>
-            Implication
-            <select
+          <label>{ui("Implication", "Импликация")}<select
               value={working.operators.implication}
               disabled={project.read_only || working.system_type === "sugeno"}
               onChange={(e) =>
@@ -2082,13 +2060,11 @@ export function BuildWorkspace({
                 )
               }
             >
-              <option>min</option>
-              <option>product</option>
+              <option value="min">{ui("min", "Минимум")}</option>
+              <option value="product">{ui("product", "Произведение")}</option>
             </select>
           </label>
-          <label>
-            Aggregation
-            <select
+          <label>{ui("Aggregation", "Агрегация")}<select
               value={working.operators.aggregation}
               disabled={project.read_only || working.system_type === "sugeno"}
               onChange={(e) =>
@@ -2106,20 +2082,16 @@ export function BuildWorkspace({
                 "hamacher",
                 "einstein",
               ].map((x) => (
-                <option key={x}>{x}</option>
+                <option key={x} value={x}>{operatorLabel(x)}</option>
               ))}
             </select>
           </label>
           {working.system_type === "mamdani" && <>
-            <label>
-              Defuzzification
-              <select value={working.operators.defuzzification} disabled>
-                <option value="centroid">Centroid</option>
+            <label>{ui("Defuzzification", "Дефаззификация")}<select value={working.operators.defuzzification} disabled>
+                <option value="centroid">{ui("Centroid", "Центр тяжести")}</option>
               </select>
             </label>
-            <label>
-              Resolution
-              <TextInput
+            <label>{ui("Resolution", "Разрешение")}<TextInput
                 value={String(working.operators.centroid_resolution)}
                 disabled={project.read_only}
                 onUpdate={(value) => {
@@ -2128,19 +2100,17 @@ export function BuildWorkspace({
                 }}
               />
             </label>
-            <label>
-              Sampling
-              <select
-                aria-label="Centroid sampling"
+            <label>{ui("Sampling", "Дискретизация")}<select
+                aria-label={ui("Centroid sampling", "Дискретизация центроида")}
                 value={working.operators.centroid_sampling}
                 disabled={project.read_only}
                 onChange={(event) => mutate((next) => { next.operators.centroid_sampling = event.target.value as FISSpec["operators"]["centroid_sampling"]; })}
               >
-                <option value="midpoint_cells">Midpoint cells</option>
-                <option value="inclusive_nodes">Inclusive nodes (legacy RuFLEX)</option>
+                <option value="midpoint_cells">{ui("Midpoint cells", "Середины интервалов")}</option>
+                <option value="inclusive_nodes">{ui("Inclusive nodes (legacy RuFLEX)", "Узлы с границами (прежний RuFLEX)")}</option>
               </select>
             </label>
-            <p className="field-help">Midpoint cells samples the center of each discretization interval. Inclusive nodes preserves legacy RuFLEX behavior.</p>
+            <p className="field-help">{ui("Midpoint cells samples the center of each discretization interval. Inclusive nodes preserves legacy RuFLEX behavior.", "Середины интервалов — выборки в центре каждого интервала. Узлы с границами сохраняют прежнее поведение RuFLEX.")}</p>
           </>}
           <h3>{ui("Run model", "Проверить модель")}</h3>
           {working.inputs.map((variable) => (
@@ -2160,24 +2130,24 @@ export function BuildWorkspace({
           <Button view="action" disabled={evaluatingFis || recoveringFisEvaluation || !working.semantic_hash || !!fisEvaluationRecovery || fisActionBusy} onClick={run}>
             {evaluatingFis ? ui("Evaluating…", "Вычисление…") : ui("Evaluate", "Вычислить")}
           </Button>
-          {!working.semantic_hash && <p role="status">Save this FIS revision before evaluating or exporting; both operations use the active persisted model.</p>}
-          {evaluatingFis && <p role="status">Running the current FIS input sample…</p>}
-          {evaluationStatus === "loading" && <p role="status">Checking the saved exact FIS trace…</p>}
-          {evaluationStatus === "none" && !lastOutput && <p>No saved exact FIS trace is available yet.</p>}
-          {evaluationStatus === "error" && <div className="error" role="alert"><strong>Could not load saved FIS evaluation evidence.</strong> {evaluationError} <Button view="outlined" size="s" onClick={onRetryEvaluation}>Retry FIS trace check</Button></div>}
-          {lastOutput && !lastOutputMatchesCurrent && <p role="status">The displayed FIS result belongs to another model revision or input sample. Evaluate to produce a trace for the current values.</p>}
+          {!working.semantic_hash && <p role="status">{ui("Save this FIS revision before evaluating or exporting; both operations use the active persisted model.", "Сначала сохраните FIS: расчёт и экспорт используют сохранённую модель.")}</p>}
+          {evaluatingFis && <p role="status">{ui("Running the current FIS input sample…", "Вычисление для текущих входов…")}</p>}
+          {evaluationStatus === "loading" && <p role="status">{ui("Checking the saved exact FIS trace…", "Проверка сохранённой трассировки…")}</p>}
+          {evaluationStatus === "none" && !lastOutput && <p>{ui("No saved exact FIS trace is available yet.", "Трассировка пока не сохранена.")}</p>}
+          {evaluationStatus === "error" && <div className="error" role="alert"><strong>{ui("Could not load saved FIS evaluation evidence.", "Не удалось загрузить сохранённый результат FIS.")}</strong> {evaluationError} <Button view="outlined" size="s" onClick={onRetryEvaluation}>{ui("Retry FIS trace check", "Повторить загрузку трассы")}</Button></div>}
+          {lastOutput && !lastOutputMatchesCurrent && <p role="status">{ui("The displayed FIS result belongs to another model revision or input sample. Evaluate to produce a trace for the current values.", "Результат относится к другой версии модели или другим входам. Вычислите результат для текущих значений.")}</p>}
           {lastOutput && lastOutputMatchesCurrent && (
             <div className="result-card">
-              <span className="eyebrow">OUTPUT</span>
+              <span className="eyebrow">{ui("OUTPUT", "Результат")}</span>
               <strong>{lastOutput.evaluation.output.toFixed(5)}</strong>
               <StatusBadge tone="success">
-                trace error{" "}
+                {ui("trace error", "Ошибка трассировки")}{" "}
                 {lastOutput.evaluation.trace.reconstruction_error.toExponential(
                   2,
                 )}
               </StatusBadge>
               <Button view="outlined" onClick={onOpenTrace}>
-                Open exact trace
+                {ui("Open exact trace", "Открыть трассировку")}
               </Button>
             </div>
           )}
@@ -2187,18 +2157,16 @@ export function BuildWorkspace({
         <section className="response-surface-panel">
           <div className="feature-toolbar">
             <div>
-              <span className="eyebrow">{ui("RESPONSE SURFACE", "ПОВЕРХНОСТЬ ОТКЛИКА")}</span>
-              <h3>{ui("Canonical control surface", "Отклик модели")}</h3>
+
+              <h3>{ui("Canonical control surface", "Поверхность отклика")}</h3>
             </div>
-            <Button view="outlined" disabled={surfaceLoading} onClick={refreshSurface}>
+            <Button view="outlined" disabled={surfaceLoading || fisActionBusy} onClick={refreshSurface}>
               {surfaceLoading ? ui("Refreshing surface…", "Обновление…") : ui("Refresh surface", "Обновить")}
             </Button>
           </div>
           <div className="surface-controls">
-            <label>
-              X axis
-              <select
-                aria-label="Surface X axis"
+            <label>{ui("X axis", "Ось X")}<select
+                aria-label={ui("Surface X axis", "Ось X поверхности")}
                 value={surfaceAxes[0]}
                 onChange={(event) =>
                   setSurfaceAxes([
@@ -2216,10 +2184,8 @@ export function BuildWorkspace({
                 ))}
               </select>
             </label>
-            <label>
-              Y axis
-              <select
-                aria-label="Surface Y axis"
+            <label>{ui("Y axis", "Ось Y")}<select
+                aria-label={ui("Surface Y axis", "Ось Y поверхности")}
                 value={surfaceAxes[1]}
                 onChange={(event) =>
                   setSurfaceAxes([
@@ -2239,31 +2205,33 @@ export function BuildWorkspace({
             </label>
             <span>
               {working.inputs.length > 2
-                ? "Other variables use the Run panel values."
-                : "Every cell uses the current canonical FIS."}
+                ? ui("Other variables use the Run panel values.", "Остальные входы — из панели вычисления.")
+                : ui("Every cell uses the current canonical FIS.", "Расчёт по текущей модели FIS.")}
             </span>
           </div>
-          {surfaceError && <p className="error" role="alert">Response surface could not be refreshed. {surfaceError}</p>}
-          {surfaceLoading && <p role="status">Evaluating the current FIS and fixed input values…</p>}
+          {surfaceError && <p className="error" role="alert">{ui("Response surface could not be refreshed. ", "Не удалось обновить поверхность отклика. ")}{surfaceError}</p>}
+          {surfaceLoading && <p role="status">{ui("Evaluating the current FIS and fixed input values…", "Расчёт отклика для текущих входов…")}</p>}
           {surface ? (
-            <ChartSurface
-              title={`${surface.x_variable} × ${surface.y_variable} → ${working.output.name}`}
-              option={responseSurfaceOption(surface)}
-              theme={theme}
-            />
+            <>
+              {surfaceOption && <ChartSurface
+                title={`${surface.x_variable} × ${surface.y_variable} → ${working.output.name}`}
+                option={surfaceOption}
+                theme={theme}
+              />}
+              {undefinedSurfaceCount > 0 && <p className="field-help" data-testid="surface-undefined-count">
+                {ui(`Undefined output at ${undefinedSurfaceCount} of ${surface.samples.length} nodes (no non-zero rule consequent).`, `Выход не определён в ${undefinedSurfaceCount} из ${surface.samples.length} узлов: нет ненулевого заключения правил.`)}
+              </p>}
+            </>
           ) : !surfaceLoading && !surfaceError ? (
-            <p className="surface-placeholder">
-              Choose axes and refresh to evaluate the real current FIS over the
-              control grid.
-            </p>
+            <p className="surface-placeholder">{ui("Choose axes and refresh to evaluate the real current FIS over the control grid.", "Выберите оси и обновите поверхность.")}</p>
           ) : null}
         </section>
       )}
-      <section className="rule-engineering">
+      <section className="rule-engineering" id="mint-fis-rules" tabIndex={-1}>
         <div className="feature-toolbar">
           <div>
-            <span className="eyebrow">{ui("RULE ENGINEERING", "ПРАВИЛА")}</span>
-            <h3>{ui("Table and text represent the same canonical rule base", "Редактирование базы правил")}</h3>
+
+            <h3>{ui("Table and text represent the same canonical rule base", "Правила")}</h3>
           </div>
           <Button
             view="outlined"
@@ -2291,8 +2259,7 @@ export function BuildWorkspace({
                     (next) => (next.rules[index].enabled = e.target.checked),
                   )
                 }
-              />{" "}
-              Rule {index + 1}
+              />{" "}{ui("Rule ", "Правило ")}{index + 1}
             </label>
             <select
               value={rule.connector}
@@ -2305,13 +2272,13 @@ export function BuildWorkspace({
                 )
               }
             >
-              <option value="and">AND</option>
-              <option value="or">OR</option>
+              <option value="and">{ui("AND", "И")}</option>
+              <option value="or">{ui("OR", "ИЛИ")}</option>
             </select>
             <span>
               {rule.clauses.map((clause, clauseIndex) => (
                 <label key={`${clause.variable}-${clauseIndex}`}>
-                  {clause.variable} IS{" "}
+                  {clause.variable}{ui(" IS", " —")}{" "}
                   <select
                     value={clause.term}
                     disabled={project.read_only}
@@ -2334,7 +2301,7 @@ export function BuildWorkspace({
               →{" "}
               {working.system_type === "mamdani" ? (
                 <>
-                  {working.output.name} IS{" "}
+                  {working.output.name}{ui(" IS", " —")}{" "}
                   <select
                     value={rule.output_term}
                     disabled={project.read_only}
@@ -2381,8 +2348,8 @@ export function BuildWorkspace({
                       })
                     }
                   >
-                    <option value="constant">constant</option>
-                    <option value="linear">linear</option>
+                    <option value="constant">{ui("constant", "Константа")}</option>
+                    <option value="linear">{ui("linear", "Линейный")}</option>
                   </select>
                   <input
                     aria-label={`Rule ${index + 1} Sugeno value`}
@@ -2420,12 +2387,9 @@ export function BuildWorkspace({
                         : current.filter((id) => id !== rule.rule_id),
                     )
                   }
-                />{" "}
-                Preserve consequent
-              </label>
+                />{" "}{ui("Preserve consequent", "Сохранить заключение")}</label>
             )}
-            <label>
-              Weight{" "}
+            <label>{ui("Weight", "Вес")}{" "}
               <input
                 aria-label={`Rule ${index + 1} weight`}
                 type="number"
@@ -2446,37 +2410,27 @@ export function BuildWorkspace({
               view="outlined"
               disabled={project.read_only}
               onClick={() => mutate((next) => next.rules.splice(index, 1))}
-            >
-              Remove
-            </Button>
+            >{ui("Remove", "Удалить")}</Button>
             <Button
               view="outlined"
               disabled={project.read_only}
               onClick={() => duplicateRule(index)}
-            >
-              Duplicate
-            </Button>
+            >{ui("Duplicate", "Дублировать")}</Button>
             <Button
               view="outlined"
               disabled={project.read_only || index === 0}
               onClick={() => moveRule(index, -1)}
-            >
-              Move up
-            </Button>
+            >{ui("Move up", "Вверх")}</Button>
             <Button
               view="outlined"
               disabled={project.read_only || index === working.rules.length - 1}
               onClick={() => moveRule(index, 1)}
-            >
-              Move down
-            </Button>
+            >{ui("Move down", "Вниз")}</Button>
           </div>
         ))}
         <div className="rule-text-editor">
-          <label>
-            Add rule as text
-            <textarea
-              aria-label="Rule text"
+          <label>{ui("Add rule as text", "Правило в текстовом виде")}<textarea
+              aria-label={ui("Rule text", "Текст правила")}
               value={textRule}
               onChange={(e) => setTextRule(e.target.value)}
               placeholder="IF Temperature IS High AND Torque IS Low THEN target_score IS High WITH 0.95"
@@ -2486,9 +2440,7 @@ export function BuildWorkspace({
             view="outlined"
             disabled={project.read_only}
             onClick={addTextRule}
-          >
-            Parse and add rule
-          </Button>
+          >{ui("Parse and add rule", "Разобрать и добавить")}</Button>
         </div>
         <div className="diagnostics">
           <div className="feature-toolbar">
@@ -2499,8 +2451,8 @@ export function BuildWorkspace({
           </div>
           <span>
             {duplicateRules
-              ? `${duplicateRules} duplicate rule(s) detected.`
-              : "No duplicate rule text detected."}
+              ? ui(`${duplicateRules} duplicate rule(s) detected.`, `Повторяющихся правил: ${duplicateRules}.`)
+              : ui("No duplicate rule text detected.", "Повторяющихся правил нет.")}
           </span>
           <span>
             {working.rules.filter((rule) => !rule.enabled).length} disabled
@@ -2533,26 +2485,24 @@ export function BuildWorkspace({
           </div>
           <div className="expert-correction-summary">
             <span>{expertLockedRules.length} consequent(s) preserved by expert lock.</span>
-            {expertRefitRecovery && <div className="error" role="alert" data-testid="expert-refit-recovery"><strong>Expert correction response is uncertain; no second TRAIN fit was started.</strong><p>{expertRefitRecovery.error}</p><Button view="outlined" disabled={recoveringExpertRefit || fisActionBusy} onClick={recoverExpertRefit}>Retry exact correction lookup</Button>{expertRefitRecovery.notFound && <Button view="outlined" disabled={recoveringExpertRefit || project.read_only || fisActionBusy} onClick={retryExpertRefit}>Explicitly retry exact correction on unchanged source FIS</Button>}</div>}
-            {expertCorrectionLoadStatus === "loading" && <span role="status">Loading saved expert correction…</span>}
-            {expertCorrectionLoadStatus === "none" && <span data-testid="expert-correction-empty">No saved expert correction is available for this FIS revision.</span>}
-            {expertCorrectionLoadStatus === "error" && <div className="error" role="alert" data-testid="expert-correction-load-error"><strong>Saved expert correction could not be verified.</strong><p>{expertCorrectionLoadError}</p><Button view="outlined" onClick={() => setExpertCorrectionReload((current) => current + 1)}>Retry expert correction</Button></div>}
+            {expertRefitRecovery && <div className="error" role="alert" data-testid="expert-refit-recovery"><strong>{ui("Expert correction response is uncertain; no second TRAIN fit was started.", "Результат экспертной коррекции не подтверждён. Повторное обучение не запускалось.")}</strong><p>{expertRefitRecovery.error}</p><Button view="outlined" disabled={recoveringExpertRefit || fisActionBusy} onClick={recoverExpertRefit}>{ui("Retry exact correction lookup", "Найти сохранённую коррекцию")}</Button>{expertRefitRecovery.notFound && <Button view="outlined" disabled={recoveringExpertRefit || project.read_only || fisActionBusy} onClick={retryExpertRefit}>{ui("Explicitly retry exact correction on unchanged source FIS", "Повторить коррекцию исходной FIS")}</Button>}</div>}
+            {expertCorrectionLoadStatus === "loading" && <span role="status">{ui("Loading saved expert correction…", "Загрузка экспертной коррекции…")}</span>}
+            {expertCorrectionLoadStatus === "none" && <span data-testid="expert-correction-empty">{ui("No saved expert correction is available for this FIS revision.", "Для этой версии коррекция не сохранена.")}</span>}
+            {expertCorrectionLoadStatus === "error" && <div className="error" role="alert" data-testid="expert-correction-load-error"><strong>{ui("Saved expert correction could not be verified.", "Не удалось проверить сохранённую коррекцию.")}</strong><p>{expertCorrectionLoadError}</p><Button view="outlined" onClick={() => setExpertCorrectionReload((current) => current + 1)}>{ui("Retry expert correction", "Повторить загрузку коррекции")}</Button></div>}
             {sourceExplanationId && (
               <label className="comparison-choice">
                 <input
                   type="checkbox"
                   checked={linkSourceExplanation}
                   onChange={(event) => setLinkSourceExplanation(event.target.checked)}
-                />
-                Link evidence {sourceExplanationId.slice(0, 12)} as the explicit motivation for this correction
-              </label>
+                />{ui("Link evidence ", "Связать доказательство ")}{sourceExplanationId.slice(0, 12)}{ui(" as the explicit motivation for this correction", " как обоснование коррекции")}</label>
             )}
             {expertCorrection && (
               <>
-                <span>Last correction: {expertCorrection.fitted_rule_ids.length} fitted · {expertCorrection.train_row_count} TRAIN rows.</span>
-                <span>TRAIN RMSE {expertCorrection.train_rmse_before.toFixed(5)} → {expertCorrection.train_rmse_after.toFixed(5)}</span>
-                {expertCorrection.validation_rmse_before !== null && expertCorrection.validation_rmse_after !== null && <span>VALIDATION RMSE {expertCorrection.validation_rmse_before.toFixed(5)} → {expertCorrection.validation_rmse_after.toFixed(5)} · {expertCorrection.validation_row_count} rows · evaluation only</span>}
-                {expertCorrection.source_explanation_id && <span>Motivated by evidence {expertCorrection.source_explanation_id.slice(0, 12)}</span>}
+                <span>{ui("Last correction: ", "Последняя коррекция: ")}{expertCorrection.fitted_rule_ids.length} fitted · {expertCorrection.train_row_count} TRAIN rows.</span>
+                <span>{ui("TRAIN RMSE ", "RMSE обучения ")}{expertCorrection.train_rmse_before.toFixed(5)} → {expertCorrection.train_rmse_after.toFixed(5)}</span>
+                {expertCorrection.validation_rmse_before !== null && expertCorrection.validation_rmse_after !== null && <span>{ui("VALIDATION RMSE ", "RMSE валидации ")}{expertCorrection.validation_rmse_before.toFixed(5)} → {expertCorrection.validation_rmse_after.toFixed(5)} · {expertCorrection.validation_row_count} rows · evaluation only</span>}
+                {expertCorrection.source_explanation_id && <span>{ui("Motivated by evidence ", "Обоснование коррекции ")}{expertCorrection.source_explanation_id.slice(0, 12)}</span>}
                 <StatusBadge tone="success">{expertCorrection.test_status}</StatusBadge>
                 {correctionChanges.length > 0 && (
                   <details className="semantic-diff-details">
@@ -2574,13 +2524,13 @@ export function BuildWorkspace({
           </div>
         </section>
       )}
-      <section className="model-history-panel">
+      <section className="model-history-panel" id="mint-fis-history" tabIndex={-1}>
         <div>
-          <span className="eyebrow">MODEL REVISION HISTORY</span>
-          <h3>Saved canonical revisions</h3>
+
+          <h3>{ui("Saved canonical revisions", "Сохранённые версии модели")}</h3>
         </div>
-        {revisionHistoryStatus === "loading" && <p role="status">Loading saved FIS revisions…</p>}
-        {revisionHistoryStatus === "error" && <div className="error" role="alert" data-testid="fis-revision-history-error"><p>Saved FIS revision history could not be verified. {revisionHistoryError}</p><Button view="outlined" onClick={() => setRevisionHistoryReload((current) => current + 1)}>Retry revision history</Button></div>}
+        {revisionHistoryStatus === "loading" && <p role="status">{ui("Loading saved FIS revisions…", "Загрузка версий FIS…")}</p>}
+        {revisionHistoryStatus === "error" && <div className="error" role="alert" data-testid="fis-revision-history-error"><p>{ui("Saved FIS revision history could not be verified. ", "Не удалось проверить историю FIS. ")}{revisionHistoryError}</p><Button view="outlined" onClick={() => setRevisionHistoryReload((current) => current + 1)}>{ui("Retry revision history", "Повторить загрузку истории")}</Button></div>}
         {revisionHistoryStatus === "available" && revisions.length ? (
           <>
             <ol>
@@ -2593,8 +2543,8 @@ export function BuildWorkspace({
                       : `revision ${index + 1}`}
                   </span>
                   <div className="form-actions revision-actions">
-                    <Button view="outlined" onClick={() => setHistoryBaseHash(revision.semantic_hash)}>Compare</Button>
-                    <Button view="outlined" disabled={project.read_only} onClick={() => openHistoricalRevision(revision)}>Open as working copy</Button>
+                    <Button view="outlined" onClick={() => setHistoryBaseHash(revision.semantic_hash)}>{ui("Compare", "Сравнить")}</Button>
+                    <Button view="outlined" disabled={project.read_only} onClick={() => openHistoricalRevision(revision)}>{ui("Open as working copy", "Открыть рабочую копию")}</Button>
                   </div>
                 </li>
               ))}
@@ -2602,8 +2552,8 @@ export function BuildWorkspace({
             {historyBase && working && (
               <section className="semantic-diff-panel">
                 <div>
-                  <span className="eyebrow">SEMANTIC DIFF</span>
-                  <h4>{historyBase.semantic_hash?.slice(0, 12)} → working copy</h4>
+                  <span className="eyebrow">{ui("SEMANTIC DIFF", "Сравнение версий")}</span>
+                  <h4>{historyBase.semantic_hash?.slice(0, 12)}{ui(" → working copy", " → рабочая копия")}</h4>
                 </div>
                 {historyChanges.length ? (
                   <div className="semantic-diff-list">
@@ -2616,35 +2566,35 @@ export function BuildWorkspace({
                       </div>
                     ))}
                   </div>
-                ) : <p>No semantic differences from the selected saved revision.</p>}
+                ) : <p>{ui("No semantic differences from the selected saved revision.", "Отличий от выбранной сохранённой версии нет.")}</p>}
               </section>
             )}
           </>
         ) : revisionHistoryStatus === "empty" ? (
-          <p>Save this model to create an immutable semantic revision.</p>
+          <p>{ui("Save this model to create an immutable semantic revision.", "Сохраните модель для создания неизменяемой версии.")}</p>
         ) : null}
       </section>
-      <section className="canonical-source-panel">
+      <section className="canonical-source-panel" id="mint-fis-canonical" tabIndex={-1}>
         <div>
-          <span className="eyebrow">PYTHON ESCAPE HATCH · CANONICAL MODEL</span>
-          <h3>Inspect the exact model representation</h3>
-          <p>The editor and Python SDK share this canonical FIS structure. Current JSON reflects unsaved editor state; YAML is loaded from the saved project revision.</p>
+
+          <h3>{ui("Inspect the exact model representation", "Структура модели")}</h3>
+          <p>{ui("The editor and Python SDK share this canonical FIS structure. Current JSON reflects unsaved editor state; YAML is loaded from the saved project revision.", "JSON показывает текущую модель, включая несохранённые изменения. YAML загружается из сохранённой версии.")}</p>
         </div>
         <details>
-          <summary>Current canonical JSON</summary>
+          <summary>{ui("Current canonical JSON", "Текущий JSON")}</summary>
           <pre>{JSON.stringify(working, null, 2)}</pre>
         </details>
         <div className="form-actions">
-          <Button view="outlined" onClick={loadCanonicalYaml}>Load saved canonical YAML</Button>
+          <Button view="outlined" onClick={loadCanonicalYaml}>{ui("Load saved canonical YAML", "Загрузить сохранённый YAML")}</Button>
         </div>
-        {canonicalYaml && <details open><summary>Saved canonical YAML</summary><pre>{canonicalYaml}</pre></details>}
+        {canonicalYaml && <details open><summary>{ui("Saved canonical YAML", "Сохранённый YAML")}</summary><pre>{canonicalYaml}</pre></details>}
       </section>
       {compatibilityIssues.length > 0 && (
         <section
           className="compatibility-report"
-          aria-label="MATLAB FIS compatibility report"
+          aria-label={ui("MATLAB FIS compatibility report", "Совместимость MATLAB FIS")}
         >
-          <span className="eyebrow">MATLAB FIS COMPATIBILITY</span>
+          <span className="eyebrow">{ui("MATLAB FIS COMPATIBILITY", "Совместимость MATLAB FIS")}</span>
           {compatibilityIssues.map((issue, index) => (
             <p key={`${issue.source_construct}-${index}`}>
               <StatusBadge
@@ -2658,7 +2608,7 @@ export function BuildWorkspace({
         </section>
       )}
       {message && <div className="info-message">{message}</div>}
-        {fisEvaluationRecovery && <div className="error" role="alert" data-testid="fis-evaluation-recovery"><strong>FIS inference outcome is uncertain; no duplicate trace was submitted.</strong><p>{fisEvaluationRecovery.error}</p><Button view="outlined" disabled={recoveringFisEvaluation || fisActionBusy} onClick={recoverFisEvaluation}>Retry exact FIS trace lookup</Button>{fisEvaluationRecovery.notFound && <Button view="outlined" disabled={recoveringFisEvaluation || project.read_only || working.fis_id !== fisEvaluationRecovery.fisId || working.semantic_hash !== fisEvaluationRecovery.semanticHash || fisActionBusy} onClick={explicitlyRepeatFisEvaluation}>Explicitly repeat this exact inference</Button>}</div>}
+        {fisEvaluationRecovery && <div className="error" role="alert" data-testid="fis-evaluation-recovery"><strong>{ui("FIS inference outcome is uncertain; no duplicate trace was submitted.", "Результат нечёткого вывода не подтверждён. Повторный расчёт не отправлялся.")}</strong><p>{fisEvaluationRecovery.error}</p><Button view="outlined" disabled={recoveringFisEvaluation || fisActionBusy} onClick={recoverFisEvaluation}>{ui("Retry exact FIS trace lookup", "Найти сохранённую трассу FIS")}</Button>{fisEvaluationRecovery.notFound && <Button view="outlined" disabled={recoveringFisEvaluation || project.read_only || working.fis_id !== fisEvaluationRecovery.fisId || working.semantic_hash !== fisEvaluationRecovery.semanticHash || fisActionBusy} onClick={explicitlyRepeatFisEvaluation}>{ui("Explicitly repeat this exact inference", "Повторить этот расчёт")}</Button>}</div>}
         {error && (
         <div className="error" role="alert">
           {error}

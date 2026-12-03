@@ -48,8 +48,12 @@ test("PRODUCT-05 persists post-hoc evidence separately from exact traces", async
   });
   await expect(page.getByTestId("explanation-job")).toContainText("SUCCEEDED");
   expect(explanationJobPostCount).toBe(1);
-  await expect(page.getByText("POST-HOC ATTRIBUTION", { exact: true }).first()).toBeVisible();
-  await expect(page.getByText(/not a causal effect/i).first()).toBeVisible();
+  const chart = page.getByTestId("explanation-attribution-chart");
+  await expect(chart).toBeVisible();
+  await expect(chart.getByText(/not a causal effect/i)).toBeVisible();
+  const technical = page.getByTestId("explanation-technical-details");
+  await technical.locator("summary").click();
+  await expect(technical.getByText("POST-HOC ATTRIBUTION", { exact: true })).toBeVisible();
   let explanationCheckJobPostCount = 0;
   await page.route("**/api/projects/evidence/explanation-check-jobs", async (route) => {
     if (route.request().method() === "POST") explanationCheckJobPostCount += 1;
@@ -86,6 +90,7 @@ test("PRODUCT-05 persists post-hoc evidence separately from exact traces", async
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByLabel("Project path").fill(path);
   await page.getByRole("button", { name: "Open project", exact: true }).click();
+  await page.getByRole("navigation", { name: "Workbench navigation" }).getByTitle("EVIDENCE", { exact: true }).click();
   await expect(page.getByTestId("explanation-hydration-error")).toContainText("Temporary explanation read failure");
   await page.getByRole("button", { name: "Retry saved explanation", exact: true }).click();
   await expect(page.getByTestId("explanation-check-hydration-error")).toContainText("Temporary explanation-check read failure");

@@ -1,3 +1,4 @@
+import { setPanel, openDetails } from "./helpers/workspacePanels";
 import { expect, test } from "@playwright/test";
 import { openTrainingSettings } from "./helpers/trainingSettings";
 import { tmpdir } from "node:os";
@@ -137,14 +138,20 @@ test("a near-exact regression Study remains visible through its metric chart and
   const response = await submission;
   expect(response.status()).toBe(202);
   expect(response.request().postDataJSON()).toMatchObject({ model_kind: "linear_regression", selection_metric: "rmse", seeds: [1, 2, 3] });
+  // Keep the original chart assertion and time budget; diagnose a stalled
+  // persisted job without restarting it or substituting another result.
+  const submittedJob = await response.json();
+  console.log(`Regression Study submitted: ${submittedJob.job_id}`);
   await expect(page.getByText("Validation rmse across seeds", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("Mean", { exact: true }).locator("..").locator("strong")).toHaveText(/e-\d+/);
+  await setPanel(page, "explorer");
   await expect(page.getByRole("button", { name: /SeedRun split 42 · train 3/ })).toBeVisible();
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByLabel("Project path").fill(path);
   const reopenedResponse = page.waitForResponse((item) => item.url().endsWith("/api/projects/open") && item.request().method() === "POST");
   await page.getByRole("button", { name: "Open project", exact: true }).click();
   const sessionId = (await (await reopenedResponse).json()).session_id;
+  await setPanel(page, "explorer");
   await page.getByRole("button", { name: /Study .*3 seed runs/ }).click();
   await expect(page.getByText("Validation rmse across seeds", { exact: true })).toBeVisible();
   const reopenedStudy = await page.request.get(`http://127.0.0.1:8010/api/projects/${sessionId}/training/studies/latest`);
@@ -227,7 +234,8 @@ test("PRODUCT-02 performs real neuro-fuzzy training, validation evaluation and r
   await expect(page.getByText("Stored dataset preview", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "S", exact: true }).click();
-  await expect(page.getByText("REAL TRAINING ENGINE", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Train a model revision", exact: true })).toBeVisible();
+  await expect(page.getByText("Canonical train-only preprocessing · held-out test remains locked.", { exact: true })).toBeVisible();
   let splitContractPostCount = 0;
   await page.route("**/api/projects/dataset/splits", async (route) => {
     if (route.request().method() !== "POST") return route.continue();
@@ -311,7 +319,7 @@ test("PRODUCT-02 performs real neuro-fuzzy training, validation evaluation and r
   await expect(page.getByText("Training trajectory · epoch 0 included", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "A", exact: true }).click();
-  await expect(page.getByText("VALIDATION EVIDENCE", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Evaluate trained model", exact: true })).toBeVisible();
   const evaluationFooter = page.locator(".evaluation-footer");
   await expect(evaluationFooter).toBeVisible();
   await expect(evaluationFooter).toContainText("test rows remain locked");
@@ -339,6 +347,7 @@ test("PRODUCT-02 performs real neuro-fuzzy training, validation evaluation and r
   await expect(splitNode).toBeVisible();
   await splitNode.click();
   await expect(page.getByRole("region", { name: "Selected data provenance object" })).toContainText("Locked test");
+  await setPanel(page, "explorer");
   await page.getByRole("button", { name: /Training run/ }).click();
   await expect(page.locator(".run-provenance")).toBeVisible();
   await expect(page.locator(".run-provenance")).toContainText("model artifact persisted");
@@ -347,7 +356,7 @@ test("PRODUCT-02 performs real neuro-fuzzy training, validation evaluation and r
   await expect(page.getByText(/RANDOM · seed 42/)).toBeVisible();
   await expect(page.getByText("TRAIN only · 2 persisted step(s)")).toBeVisible();
   await page.getByRole("button", { name: "A", exact: true }).click();
-  await expect(page.getByText("VALIDATION EVIDENCE", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Evaluate trained model", exact: true })).toBeVisible();
   await expect(page.getByText("Validation ROC curve · raw model", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: /Frozen policy threshold/ })).toBeVisible();
   await expect(page.getByText("REVIEW BELOW 0.80", { exact: false })).toBeVisible();
@@ -416,6 +425,8 @@ test("PRODUCT-02b retries a persisted decision-tree capability check without cla
   });
   await page.getByRole("button", { name: "Run real training", exact: true }).click();
   await expect(page.locator(".run-provenance")).toBeVisible({ timeout: 30_000 });
+  await setPanel(page, "inspector");
+  await openDetails(page.getByTestId("technical-project-files"));
   const artifactRefreshError = page.getByTestId("artifact-hydration-error");
   await expect(artifactRefreshError).toContainText("post-training artifact inventory temporarily unavailable");
   await artifactRefreshError.getByRole("button", { name: "Retry artifact list" }).click();
@@ -546,12 +557,20 @@ test("Studio traces a categorical tree sample through frozen ordinal codes and r
   const jobResponse = await explanationJob;
   expect(jobResponse.status()).toBe(202);
   expect(jobResponse.request().postDataJSON().sample).toEqual({ temperature: 28, material: 1 });
-  await expect(page.getByTestId("explanation-job")).toContainText("SUCCEEDED");
+  await expect(page.getByTestId("explanation-job")).toHaveAttribute("data-state", "succeeded");
+  await expect(page.getByTestId("explanation-job").locator(".status-badge.status-success")).toHaveText("●Explanation saved");
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByLabel("Project path").fill(path);
   await page.getByRole("button", { name: "Open project", exact: true }).click();
   await page.getByRole("button", { name: "E", exact: true }).click();
-  await expect(page.getByText("POST-HOC ATTRIBUTION", { exact: true }).first()).toBeVisible();
+  const attributionBadge = page.locator(".evidence-label-row .status-badge.status-warning");
+  await expect(attributionBadge).toBeVisible();
+  await expect(attributionBadge.locator('span[aria-hidden="true"]')).toHaveText("●");
+  await expect(attributionBadge).toHaveText("●POST-HOC ATTRIBUTION");
+  const technicalDetails = page.getByTestId("explanation-technical-details");
+  await technicalDetails.locator("summary").click();
+  await expect(technicalDetails.getByText("POST-HOC ATTRIBUTION", { exact: true })).toBeVisible();
+  await technicalDetails.locator("summary").click();
   await page.getByText("Change the explained input", { exact: true }).click();
   await expect(page.getByRole("combobox", { name: "Evidence material" })).toBeEnabled();
 });

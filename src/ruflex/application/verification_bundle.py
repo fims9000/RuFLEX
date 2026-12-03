@@ -231,11 +231,12 @@ def _validate_relationships(objects: list[BaseModel]) -> list[str]:
         elif isinstance(object_, ExplanationContract):
             run = runs.get(str(object_.run_id))
             from ruflex.application.project_integrity import _stable_identity
+            from ruflex.domain.evidence import explanation_reference_identity
             identities_match = (
                 (object_.preprocessing_identity is None or object_.preprocessing_identity == _stable_identity("preprocessing", run.normalization))
                 and (object_.feature_order_identity is None or object_.feature_order_identity == _stable_identity("feature-order", list(run.feature_columns)))
                 and (object_.sample_identity is None or object_.sample_identity == _stable_identity("explanation-sample", {"run_id": str(run.run_id), "sample": object_.sample, "target": object_.target}))
-                and (object_.reference_identity is None or object_.reference_identity == _stable_identity("explanation-reference", {"run_id": str(run.run_id), "method": object_.method, "reference_definition": object_.reference_definition}))
+                and (object_.reference_identity is None or object_.reference_identity == explanation_reference_identity(object_))
             ) if isinstance(run, TrainingRun) else False
             if not isinstance(run, TrainingRun):
                 errors.append(f"Explanation {object_.explanation_id} references missing TrainingRun {object_.run_id}.")
@@ -249,6 +250,36 @@ def _validate_relationships(objects: list[BaseModel]) -> list[str]:
                 or not identities_match
             ):
                 errors.append(f"Explanation {object_.explanation_id} does not match its frozen model, preprocessing, feature, target, or sample identities.")
+            if isinstance(run, TrainingRun):
+                from ruflex.domain.evidence import FROZEN_BACKGROUND_METHODS, FROZEN_BACKGROUND_VERSION
+                if object_.method in FROZEN_BACKGROUND_METHODS and object_.explainer_version == FROZEN_BACKGROUND_VERSION:
+                    try:
+                        provenance = json.loads(object_.generation_parameters["background_provenance"])
+                        rows = provenance["source_rows"]
+                        pipeline = transforms.get(str(run.transform_pipeline_id))
+                        split = splits.get(str(run.split.split_contract_id))
+                        if (provenance["protocol"] != "frozen_train_source_rows/v2"
+                            or provenance["run_id"] != str(run.run_id)
+                            or provenance["dataset_fingerprint"] != run.dataset_fingerprint
+                            or provenance["dataset_artifact_sha256"] != run.dataset_artifact_sha256
+                            or provenance["split_contract_id"] != run.split.split_contract_id
+                            or provenance["split_identity"] != run.split.split_identity
+                            or provenance["preprocessing_artifact_sha256"] != run.preprocessing_artifact_sha256
+                            or provenance["transform_pipeline_id"] != run.transform_pipeline_id
+                            or not isinstance(pipeline, TransformPipelineContract)
+                            or provenance["pipeline_identity"] != pipeline.pipeline_identity
+                            or provenance["feature_order"] != run.feature_columns
+                            or provenance["seed"] != run.seed + 1907
+                            or not rows or rows != sorted(set(rows))
+                            or provenance["count"] != len(rows)
+                            or provenance["row_identities"] != [row_identity(run.dataset_fingerprint, i) for i in rows]
+                            or (run.split.split_contract_id is not None and (not isinstance(split, SplitContract)
+                                or provenance["membership"] != "frozen_split_contract"
+                                or provenance["train_role_identity_hash"] != split.role_identity_hashes["train"]
+                                or not set(rows) <= set(split.role_source_rows["train"])))):
+                            raise ValueError("inconsistent frozen TRAIN declaration")
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        errors.append(f"Explanation {object_.explanation_id} has inconsistent frozen TRAIN background provenance.")
         elif isinstance(object_, ExplanationCheck):
             explanations = objects_by_type.get(ExplanationContract, {})
             explanation = explanations.get(str(object_.explanation_id))
@@ -601,6 +632,11 @@ def validate_verification_bundle(path: Path | str) -> VerificationBundleValidati
         try: objects.append(model.model_validate_json(entries[name]))
         except (ValidationError, ValueError, KeyError) as error: errors.append(f"Invalid {model.__name__} evidence at {name}: {error}.")
     errors.extend(_validate_relationships(objects))
+    from ruflex.domain.evidence import FROZEN_BACKGROUND_METHODS, FROZEN_BACKGROUND_VERSION
+    if any(isinstance(item, ExplanationContract) and item.method in FROZEN_BACKGROUND_METHODS and item.explainer_version == FROZEN_BACKGROUND_VERSION for item in objects):
+        warnings.append("SHAP frozen TRAIN declarations were checked against bundled identities; exact fitted transform, implicit TRAIN membership and numerical replay cannot be independently verified without excluded raw/model/preprocessing artifacts.")
+    if any(isinstance(item, ExplanationContract) and item.method in FROZEN_BACKGROUND_METHODS and item.explainer_version != FROZEN_BACKGROUND_VERSION for item in objects):
+        warnings.append("Historical SHAP explanations are readable but their background provenance cannot be certified by the corrected explainer.")
     if any(isinstance(item, TreePathEvidence) for item in objects):
         warnings.append("TreePathEvidence run/hash/feature bindings were checked, but exact path replay is unavailable because model artifacts are excluded from the inspection-first bundle.")
     if any(isinstance(item, ExplanationReproducibilityAnalysis) for item in objects):
@@ -687,6 +723,15 @@ def load_verified_verification_bundle_bytes(root: Path, bundle_id: str) -> bytes
 
 def export_verification_bundle(root: Path) -> dict:
     base = Path(root).resolve(); assurance = load_latest_assurance_case(base)
+    # A persisted AssuranceCase is historical evidence, not a live integrity check.
+    # Recheck the referenced objects before writing any new export or bundle record.
+    from ruflex.application.project_integrity import inspect_project_integrity
+    from ruflex.application.projects import ProjectValidationError
+    integrity = inspect_project_integrity(base)
+    if integrity.status == "FAIL":
+        raise ProjectValidationError("VerificationBundle export refused: current project integrity is FAIL. Repair the referenced evidence before exporting.")
+    if integrity.status != "PASS" and any(gate.key == "project_integrity" and gate.status == "PASS" for gate in assurance.gates):
+        raise ProjectValidationError("VerificationBundle export refused: current project integrity is not PASS. Rebuild the AssuranceCase before exporting.")
     contents: dict[str, bytes] = {}
     for path in _declarative_paths(base):
         name = path.relative_to(base).as_posix()

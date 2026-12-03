@@ -2,7 +2,7 @@ name: RuFLEX product CI
 
 on:
   push:
-    branches: [master, "feature/**"]
+    branches: [master, "feature/**", "integration/v1.4-pr11-mint"]
   pull_request:
     branches: [master]
 

@@ -1,3 +1,4 @@
+import { setPanel } from "./helpers/workspacePanels";
 import { expect, test } from "@playwright/test";
 import { openTrainingSettings } from "./helpers/trainingSettings";
 import { mkdir } from "node:fs/promises";
@@ -58,8 +59,8 @@ test("Stability Lab persists fixed-split multi-run evidence and its validation-o
   await expect(page.getByText(/No-review uses full coverage/)).toBeVisible();
   await expect(page.getByTestId("stability-gate-recovery")).toHaveCount(0);
   expect(stabilityGateCreateCount).toBe(1);
-  await page.getByLabel("Collapse explorer").click();
-  await page.getByLabel("Collapse properties").click();
+  await setPanel(page, "explorer", false);
+  await setPanel(page, "inspector", false);
   await expect(page.locator(".bottom-panel")).toBeHidden();
   await page.getByText("Case Stability Map · selected-run agreement; red = high-confidence unstable", { exact: true }).scrollIntoViewIfNeeded();
   await page.locator(".workspace").evaluate((workspace) => { workspace.scrollLeft = 0; });

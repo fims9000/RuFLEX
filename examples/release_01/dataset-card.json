@@ -1,0 +1,19 @@
+{
+  "synthetic": true,
+  "purpose": "release tutorial / technical smoke only",
+  "generator": "Python random.Random(28112026); 12 groups x 8 rows; 4 uniform(-2,2) features rounded to six decimals; y = round(0.9*x1-0.6*x2+0.5*x3*x4+0.25*sin(2*x1)+gauss(0,0.04),6)",
+  "seed": 28112026,
+  "rows": 96,
+  "group": "group_id",
+  "features": [
+    "x1",
+    "x2",
+    "x3",
+    "x4"
+  ],
+  "target": "y",
+  "files": {
+    "demo.csv": "e6f88c73077949433de802e30eba8cc3a1f8f1ea0684708d2ae49256b07729c5",
+    "demo.xlsx": "c5471fc1469846d7487fb3f4b35bab28e27893c481bba0699f1c7e9e9dbacdc5"
+  }
+}

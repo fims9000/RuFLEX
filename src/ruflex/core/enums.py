@@ -23,6 +23,7 @@ class NormalizationMode(str, Enum):
 class MembershipKind(str, Enum):
     GAUSSIAN = "gaussian"
     GENERALIZED_BELL = "generalized_bell"
+    SIGMOID = "sigmoid"
     TRIANGULAR = "triangular"
     TRAPEZOIDAL = "trapezoidal"
 

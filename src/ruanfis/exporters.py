@@ -11,6 +11,7 @@ from .builders import (
 )
 from .blocks import BaseFuzzyRuleLayer, SugenoDecisionLayer, TransparentFuzzyBlock
 from .model import DeepFuzzyFeatureModel
+from .memberships import SigmoidMembership
 from .rules import count_rule_candidates
 from .trainer import PruningReport
 
@@ -37,6 +38,13 @@ def _format_linear_expression(
 def export_rule_base(layer: BaseFuzzyRuleLayer, decimals: int = 3) -> list[str]:
     lines: list[str] = []
     gate_probabilities = layer.rule_probabilities.detach().cpu().tolist()
+    for variable in layer.variables:
+        mf = variable.membership
+        if isinstance(mf, SigmoidMembership):
+            lines.append(f"MEMBERSHIP {variable.name}: sigmoid, range={mf.working_range.tolist()}")
+            for term, c, a in zip(mf.term_names, mf.centers.detach().cpu().tolist(), mf.slopes.detach().cpu().tolist(), strict=True):
+                orientation = "increasing" if a > 0 else "decreasing" if a < 0 else "constant"
+                lines.append(f"  {term}: center={c:.9g}, slope={a:.9g}, {orientation}")
 
     for rule_index, rule_name in enumerate(layer.rule_base.names):
         antecedent = layer.describe_rule(rule_index)
@@ -136,7 +144,7 @@ def _export_block_config(block: TransparentBlockConfig) -> list[str]:
         f"    candidate_rules: {block.candidate_rule_count()}",
         f"    generated_rules: {block.generated_rule_count()}",
     ]
-    if block.rule_generation_mode == "prototype":
+    if block.rule_generation_mode in {"prototype", "prototype_coverage"}:
         lines.extend(
             [
                 f"    prototype_term_limit: {block.prototype_term_limit}",
@@ -163,7 +171,7 @@ def _export_decision_config(config: DecisionLayerConfig) -> list[str]:
         f"  candidate_rules: {config.candidate_rule_count()}",
         f"  generated_rules: {config.generated_rule_count()}",
     ]
-    if config.rule_generation_mode == "prototype":
+    if config.rule_generation_mode in {"prototype", "prototype_coverage"}:
         lines.extend(
             [
                 f"  prototype_term_limit: {config.prototype_term_limit}",

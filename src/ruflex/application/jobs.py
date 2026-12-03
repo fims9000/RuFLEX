@@ -5,10 +5,11 @@ from enum import StrEnum
 import json
 import os
 import tempfile
+import time
+from threading import RLock
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
-from threading import RLock
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 from ruflex.domain.strict_expert_rules import ExpertFineTuneConfig, ExpertFineTuningSummary
@@ -87,6 +88,11 @@ class JobStateError(ValueError):
     pass
 
 
+# A short process-local transaction: close our own readers before replacing
+# a job record; cancellation and the QUEUED -> RUNNING transition also share it.
+job_transaction = _job_io_lock
+
+
 def _jobs_root(project_root: Path) -> Path:
     root = Path(project_root).resolve() / "jobs"
     root.mkdir(parents=True, exist_ok=True)
@@ -112,19 +118,22 @@ def _atomic_write(path: Path, content: str) -> None:
 
 
 def persist_job(project_root: Path, job: Job) -> Job:
-    with _job_io_lock:
+    with job_transaction:
         _atomic_write(_job_path(project_root, job.job_id), job.model_dump_json(indent=2))
     return job
 
 
 def load_job(project_root: Path, job_id: UUID) -> Job:
-    with _job_io_lock:
-        return Job.model_validate_json(_job_path(project_root, job_id).read_text(encoding="utf-8"))
+    with job_transaction:
+        job = Job.model_validate_json(_job_path(project_root, job_id).read_text(encoding="utf-8"))
+        if job.job_id != job_id:
+            raise JobStateError("Persisted job identity does not match the requested ID.")
+        return job
 
 
 def list_jobs(project_root: Path, *, kind: str | None = None) -> list[Job]:
-    with _job_io_lock:
-        jobs = [Job.model_validate_json(path.read_text(encoding="utf-8")) for path in _jobs_root(project_root).glob("*.json")]
+    with job_transaction:
+        jobs = [load_job(project_root, UUID(path.stem)) for path in _jobs_root(project_root).glob("*.json")]
     if kind is not None:
         jobs = [job for job in jobs if job.kind == kind]
     return sorted(jobs, key=lambda job: (job.created_at, str(job.job_id)), reverse=True)
@@ -143,21 +152,17 @@ def claim_queued_job(project_root: Path, job_id: UUID) -> Job | None:
 
 def cancel_queued_job(project_root: Path, job_id: UUID) -> Job:
     """Cancel only before native work starts; never mislabel a completed artifact."""
-    with _job_io_lock:
-        return _cancel_queued_job(project_root, job_id)
-
-
-def _cancel_queued_job(project_root: Path, job_id: UUID) -> Job:
-    job = load_job(project_root, job_id)
-    if job.status == JobStatus.CANCELLED:
-        return job
-    if job.status != JobStatus.QUEUED:
-        raise JobStateError(
-            "This execution-backend job has already started and its native operation is not safely interruptible. "
-            "Its persisted output will remain authoritative if it completes."
-        )
-    job.status = JobStatus.CANCELLED
-    job.finished_at = datetime.now(timezone.utc)
-    job.message = "Cancelled before the frozen execution backend started native work."
-    job.log.append(job.message)
-    return persist_job(project_root, job)
+    with job_transaction:
+        job = load_job(project_root, job_id)
+        if job.status == JobStatus.CANCELLED:
+            return job
+        if job.status != JobStatus.QUEUED:
+            raise JobStateError(
+                "This execution-backend job has already started and its native operation is not safely interruptible. "
+                "Its persisted output will remain authoritative if it completes."
+            )
+        job.status = JobStatus.CANCELLED
+        job.finished_at = datetime.now(timezone.utc)
+        job.message = "Cancelled before the frozen execution backend started native work."
+        job.log.append(job.message)
+        return persist_job(project_root, job)

@@ -17,7 +17,7 @@ async function dataset(page: Page, id: string) {
   await nav(page, "Данные").click();
   await page.getByText("Выбрать учебный набор данных", { exact: true }).click();
   await page.getByLabel("Учебный набор", { exact: true }).selectOption(id);
-  await expect(page.getByTestId("dataset-library")).toContainText("синтетические");
+  await expect(page.getByTestId("dataset-library")).toContainText(/синтетические/i);
   await page.getByRole("button", { name: "Подставить набор", exact: true }).click();
   const confirmed = page.waitForResponse((r) => r.url().endsWith("/dataset/confirm") && r.request().method() === "POST");
   await page.locator('[data-ruflex-action="dataset.continue"]').click();
@@ -60,7 +60,10 @@ test("soil regression and historical evaluation restore the exact older model wi
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1280, height: 850 });
   const { session, contract, path } = await dataset(page, "soil");
-  await expect(page.getByTestId("synthetic-practice-context")).toContainText("Синтетический");
+  await expect(page.getByTestId("synthetic-practice-context")).toHaveCount(0);
+  await nav(page, "Данные").click();
+  await expect(page.getByTestId("synthetic-practice-provenance")).toContainText("синтетический учебный набор RuFLEX");
+  await nav(page, "Обучение").click();
   expect(contract.feature_columns).toContain("Тип_грунта");
   const firstRun = await fit(page, "linear_regression");
   const first = await evaluate(page);
@@ -98,7 +101,9 @@ test("soil regression and historical evaluation restore the exact older model wi
   await page.getByRole("button", { name: "Открыть проект", exact: true }).click();
   await nav(page, "Обучение").click();
   await expect(page.getByTestId("trained-model-name")).toContainText("Дерево решений");
-  await expect(page.getByTestId("synthetic-practice-context")).toContainText("Синтетический");
+  await expect(page.getByTestId("synthetic-practice-context")).toHaveCount(0);
+  await nav(page, "Данные").click();
+  await expect(page.getByTestId("synthetic-practice-provenance")).toContainText("синтетический учебный набор RuFLEX");
 });
 
 test("equipment has ten features and real TreeSHAP and permutation SHAP", async ({ page }) => {

@@ -1,0 +1,74 @@
+TAP version 13
+# Subtest: Studio client defaults to the local FastAPI endpoint
+ok 1 - Studio client defaults to the local FastAPI endpoint
+  ---
+  duration_ms: 4.521679
+  type: 'test'
+  ...
+# node:internal/modules/esm/get_format:219
+#   throw new ERR_UNKNOWN_FILE_EXTENSION(ext, filepath);
+#         ^
+# TypeError [ERR_UNKNOWN_FILE_EXTENSION]: Unknown file extension ".ts" for /mnt/data/linux_stage/RuFLEX_FINAL/frontend/src/features/data/previewScatter.ts
+#     at Object.getFileProtocolModuleFormat [as file:] (node:internal/modules/esm/get_format:219:9)
+#     at defaultGetFormat (node:internal/modules/esm/get_format:245:36)
+#     at defaultLoad (node:internal/modules/esm/load:120:22)
+#     at async ModuleLoader.loadAndTranslate (node:internal/modules/esm/loader:580:32) {
+#   code: 'ERR_UNKNOWN_FILE_EXTENSION'
+# }
+# Node.js v22.16.0
+# Subtest: tests/mint-preview.test.mjs
+not ok 2 - tests/mint-preview.test.mjs
+  ---
+  duration_ms: 37.543823
+  type: 'test'
+  location: '/mnt/data/linux_stage/RuFLEX_FINAL/frontend/tests/mint-preview.test.mjs:1:1'
+  failureType: 'testCodeFailure'
+  exitCode: 1
+  signal: ~
+  error: 'test failed'
+  code: 'ERR_TEST_FAILURE'
+  ...
+# Subtest: release tooling accepts the supported Node branch boundaries
+ok 3 - release tooling accepts the supported Node branch boundaries
+  ---
+  duration_ms: 1.069176
+  type: 'test'
+  ...
+# Subtest: release tooling rejects older and malformed Node versions before startup
+ok 4 - release tooling rejects older and malformed Node versions before startup
+  ---
+  duration_ms: 0.300433
+  type: 'test'
+  ...
+# node:internal/modules/esm/get_format:219
+#   throw new ERR_UNKNOWN_FILE_EXTENSION(ext, filepath);
+#         ^
+# TypeError [ERR_UNKNOWN_FILE_EXTENSION]: Unknown file extension ".ts" for /mnt/data/linux_stage/RuFLEX_FINAL/frontend/src/features/training/resultPlotMath.ts
+#     at Object.getFileProtocolModuleFormat [as file:] (node:internal/modules/esm/get_format:219:9)
+#     at defaultGetFormat (node:internal/modules/esm/get_format:245:36)
+#     at defaultLoad (node:internal/modules/esm/load:120:22)
+#     at async ModuleLoader.loadAndTranslate (node:internal/modules/esm/loader:580:32) {
+#   code: 'ERR_UNKNOWN_FILE_EXTENSION'
+# }
+# Node.js v22.16.0
+# Subtest: tests/result-plots.test.mjs
+not ok 4 - tests/result-plots.test.mjs
+  ---
+  duration_ms: 36.428787
+  type: 'test'
+  location: '/mnt/data/linux_stage/RuFLEX_FINAL/frontend/tests/result-plots.test.mjs:1:1'
+  failureType: 'testCodeFailure'
+  exitCode: 1
+  signal: ~
+  error: 'test failed'
+  code: 'ERR_TEST_FAILURE'
+  ...
+1..5
+# tests 5
+# suites 0
+# pass 3
+# fail 2
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 85.496034
