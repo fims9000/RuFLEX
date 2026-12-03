@@ -55,19 +55,21 @@ jobs:
           git("bundle","verify",str(bundle))
           git("fetch","--no-tags",str(bundle),"refs/heads/integration/local-v14-merge")
           assert git("rev-parse","FETCH_HEAD")=="f02025cda426daddefc26104f10168a72d3e83cf"
-          fix=Path(os.environ["RUNNER_TEMP"])/"ruflex-fix.bundle"
-          sha="5cccc9e721fce297e4f2f7a083c29c0d5829e0cd"
+          git("config","core.autocrlf","false")
+          git("checkout","--detach","f02025cda426daddefc26104f10168a72d3e83cf")
+          git("reset","--hard","f02025cda426daddefc26104f10168a72d3e83cf")
+          import gzip
+          sha="20fb37fffef93a2c11ff16d23dbe31384a7e0ba4"
           raw=base64.b64decode(json.loads(subprocess.check_output(["gh","api","repos/fims9000/RuFLEX/git/blobs/"+sha]))["content"])
           assert hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\x00"+raw).hexdigest()==sha
-          assert hashlib.sha256(raw).hexdigest()=="bf25ad334be7338ef8af54c515fdbd90088d035012dfd56f9c0aec8b2ce5d446"
-          fix.write_bytes(raw)
-          git("bundle","verify",str(fix))
-          git("fetch","--no-tags",str(fix),"refs/heads/integration/local-v14-merge")
-          assert git("rev-parse","FETCH_HEAD")=="aff4837a017bf80cacb309a4b71b8fc371fea3d1"
-          git("checkout","--detach","aff4837a017bf80cacb309a4b71b8fc371fea3d1")
-          assert git("rev-parse","HEAD^{tree}")=="e0f06d36c420d14855d6e157aef4b6494544a1e9"
-          git("diff","--exit-code","77823d4e0c10162d3c186223bf25e914a27c42f5","HEAD","--","research","experiments","docs/article")
-          (out/"source-identity.txt").write_text(git("rev-parse","HEAD","HEAD^{tree}"))
+          patch=gzip.decompress(raw)
+          assert hashlib.sha256(patch).hexdigest()=="1b3bbe9bd2fa4ccfa0f9ea38c917a8bdd37fa8a1cd611adf6de07e941f537bcb"
+          fix=Path(os.environ["RUNNER_TEMP"])/"ruflex-browser.patch"
+          fix.write_bytes(patch)
+          git("apply","--index",str(fix))
+          assert git("write-tree")=="a225c8fb9597ffa0c44168c99b306cc20121d61e"
+          git("diff","--cached","--exit-code","77823d4e0c10162d3c186223bf25e914a27c42f5","--","research","experiments","docs/article")
+          (out/"source-identity.txt").write_text(git("rev-parse","HEAD")+"\n"+git("write-tree")+"\nAll current source/test changes; Linux-only PNG baselines omitted from Windows run.\n")
           PY
       - name: Clean native Windows install
         shell: pwsh
@@ -149,6 +151,24 @@ jobs:
         run: |
           set -o pipefail
           npx playwright test e2e/windows-long-project.spec.ts e2e/native-edit-demo.spec.ts e2e/native-initialization-demo.spec.ts e2e/sigmoid-flat.spec.ts e2e/external-prediction.spec.ts e2e/fis-editor-control-layout.spec.ts e2e/native-parameter-preview.spec.ts e2e/root-continuation.spec.ts e2e/strict-expert-rules.spec.ts --reporter=line,json --trace retain-on-failure --output="$QA_OUT/browser-results" 2>&1 | tee "$QA_OUT/playwright-windows.log"
+      - name: Windows Mint screenshot candidates
+        if: success() || failure()
+        working-directory: frontend
+        shell: bash
+        env:
+          VITE_RUFLEX_UI_LANG: en
+        run: |
+          set -euo pipefail
+          npx playwright test e2e/visual-foundation.spec.ts e2e/studio-compact-shell.spec.ts --update-snapshots=all --reporter=line --output="$QA_OUT/visual-update-en"
+          npx playwright test e2e/visual-foundation.spec.ts e2e/studio-compact-shell.spec.ts --reporter=line --output="$QA_OUT/visual-strict-en"
+          export VITE_RUFLEX_UI_LANG=ru
+          npx playwright test e2e/studio-russian-ui.spec.ts --update-snapshots=all --reporter=line --output="$QA_OUT/visual-update-ru"
+          npx playwright test e2e/studio-russian-ui.spec.ts --reporter=line --output="$QA_OUT/visual-strict-ru"
+          mkdir -p "$QA_OUT/windows-baselines"
+          for d in e2e/visual-foundation.spec.ts-snapshots e2e/studio-compact-shell.spec.ts-snapshots e2e/studio-russian-ui.spec.ts-snapshots; do
+            mkdir -p "$QA_OUT/windows-baselines/$(basename "$d")"
+            cp "$d"/*-win32.png "$QA_OUT/windows-baselines/$(basename "$d")/"
+          done
       - name: Preserve frozen scientific source
         if: always()
         run: git diff --exit-code -- research experiments docs/article frontend/package-lock.json
