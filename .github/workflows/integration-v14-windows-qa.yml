@@ -36,7 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "QA_OUT=$RUNNER_TEMP/ruflex-windows-qa" >> "$GITHUB_ENV"
-          python - <<'PY'
+          python -u - <<'PY'
           import base64, hashlib, json, os, subprocess
           from pathlib import Path
           out=Path(os.environ["RUNNER_TEMP"])/"ruflex-windows-qa"
@@ -63,11 +63,16 @@ jobs:
           raw=base64.b64decode(json.loads(subprocess.check_output(["gh","api","repos/fims9000/RuFLEX/git/blobs/"+sha]))["content"])
           assert hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\x00"+raw).hexdigest()==sha
           patch=gzip.decompress(raw)
-          assert hashlib.sha256(patch).hexdigest()=="1b3bbe9bd2fa4ccfa0f9ea38c917a8bdd37fa8a1cd611adf6de07e941f537bcb"
+          assert hashlib.sha256(patch).hexdigest()=="1b3bbe9bd2fa4ccfa0f9ea38c917a8bdd37fa8a1cd611adf6de07e941f537bcb", hashlib.sha256(patch).hexdigest()
           fix=Path(os.environ["RUNNER_TEMP"])/"ruflex-browser.patch"
           fix.write_bytes(patch)
-          git("apply","--index",str(fix))
-          assert git("write-tree")=="a225c8fb9597ffa0c44168c99b306cc20121d61e"
+          # Apply against the canonical Git index, not Windows working-tree CRLF.
+          git("apply","--cached",str(fix))
+          tree=git("write-tree")
+          assert tree=="a225c8fb9597ffa0c44168c99b306cc20121d61e", tree
+          git("checkout-index","--all","--force")
+          git("diff","--exit-code")
+
           git("diff","--cached","--exit-code","77823d4e0c10162d3c186223bf25e914a27c42f5","--","research","experiments","docs/article")
           (out/"source-identity.txt").write_text(git("rev-parse","HEAD")+"\n"+git("write-tree")+"\nAll current source/test changes; Linux-only PNG baselines omitted from Windows run.\n")
           PY
@@ -86,11 +91,11 @@ jobs:
           .venv\Scripts\python.exe -m pytest -ra tests/test_atomic_retry_contract.py tests/test_windows_long_paths.py tests/test_final_restore_jobs.py tests/test_studio_launcher.py tests/test_studio_project_lifecycle.py tests/test_a01_text_portability.py --junitxml="$env:QA_OUT/windows-pytest.xml"
           exit $LASTEXITCODE
       - name: Install Chromium
-        if: success() || failure()
+        if: success()
         working-directory: frontend
         run: npx playwright install chromium
       - name: Verify native START.cmd and owned-process shutdown
-        if: success() || failure()
+        if: success()
         working-directory: frontend
         shell: bash
         run: |
@@ -142,7 +147,7 @@ jobs:
           console.log('Windows native START/stop PASS');
           JS
       - name: Windows long paths and integrated feature browser routes
-        if: success() || failure()
+        if: success()
         working-directory: frontend
         shell: bash
         env:
@@ -152,7 +157,7 @@ jobs:
           set -o pipefail
           npx playwright test e2e/windows-long-project.spec.ts e2e/native-edit-demo.spec.ts e2e/native-initialization-demo.spec.ts e2e/sigmoid-flat.spec.ts e2e/external-prediction.spec.ts e2e/fis-editor-control-layout.spec.ts e2e/native-parameter-preview.spec.ts e2e/root-continuation.spec.ts e2e/strict-expert-rules.spec.ts --reporter=line,json --trace retain-on-failure --output="$QA_OUT/browser-results" 2>&1 | tee "$QA_OUT/playwright-windows.log"
       - name: Windows Mint screenshot candidates
-        if: success() || failure()
+        if: success()
         working-directory: frontend
         shell: bash
         env:
