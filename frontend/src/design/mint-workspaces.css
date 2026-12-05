@@ -166,3 +166,23 @@
   .project-start .project-intent { padding:12px; }
 }
 @media (prefers-reduced-motion: reduce) { .app-shell { scroll-behavior:auto; } }
+
+/* Size the FIS grid against its own available width, not the viewport.
+   Optional docks and Mint card padding both reduce the available canvas. */
+.mint-fis-editor .fis-workspace { container: fis-editor / inline-size; min-width: 0; }
+.mint-fis-editor .fis-workspace .designer-grid { grid-template-columns: minmax(0, 1fr); }
+.mint-fis-editor .fis-workspace .designer-grid > .fis-run-panel { grid-column: 1 / -1; }
+@container fis-editor (min-width: 760px) {
+  .mint-fis-editor .fis-workspace .designer-grid { grid-template-columns: minmax(0, 220px) minmax(0, 1fr); }
+}
+@container fis-editor (min-width: 1200px) {
+  .mint-fis-editor .fis-workspace .designer-grid { grid-template-columns: minmax(0, 220px) minmax(0, 1fr) minmax(0, 230px); }
+  .mint-fis-editor .fis-workspace .designer-grid > .fis-run-panel { grid-column: auto; }
+}
+.mint-fis-editor .fis-main :is(.fis-variable-card, .mf-editor-grid, .mf-editor, .mf-canvas-wrap, .rule-engineering, .rule-table, .rule-row, .rule-text-editor, .response-surface-panel) {
+  min-width: 0;
+  max-width: 100%;
+}
+.mint-fis-editor .fis-main :is(.chart-surface, .mf-canvas, input, select, button, textarea) { min-width: 0; max-width: 100%; }
+.mint-fis-editor .fis-main .rule-row.editable > span > label { min-width: min(116px, 100%); }
+.mint-fis-editor .fis-main .rule-row:not(.editable) { grid-template-columns: minmax(0, 110px) minmax(0, 1fr) minmax(0, 130px); overflow-wrap: anywhere; }
