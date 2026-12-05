@@ -101,8 +101,9 @@ jobs:
       - working-directory: frontend
         run: npx playwright install --with-deps chromium
       - working-directory: frontend
-        run: npx playwright test --reporter=line
+        run: npx playwright test --grep-invert "Gaussian initialization|pending initialization survives context changes" --reporter=line
       - name: Russian native user routes
+        if: ${{ !cancelled() }}
         working-directory: frontend
         env:
           VITE_RUFLEX_UI_LANG: ru
@@ -112,6 +113,7 @@ jobs:
           e2e/model-user-matrix.spec.ts e2e/dataset-library-history.spec.ts
           e2e/practice-project-full-route.spec.ts e2e/model-choice-navigation.spec.ts
           e2e/data-next-step.spec.ts e2e/release-russian-stability.spec.ts
+          e2e/native-initialization-demo.spec.ts
           --reporter=line --output=test-results-ru
       - if: always()
         uses: actions/upload-artifact@v4
