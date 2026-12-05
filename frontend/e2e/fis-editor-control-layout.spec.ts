@@ -48,16 +48,25 @@ for (const theme of ["dark", "light"] as const) {
       expect(overflowing).toEqual([]);
       const grid = page.locator(".fis-workspace .designer-grid");
       for (const column of [".variable-list", ".fis-main", ".fis-run-panel"]) {
-        const bounds = await grid.locator(column).evaluate(el => {
+        const overflowingControls = await grid.locator(column).evaluate(el => {
           const box = el.getBoundingClientRect();
           const parent = el.parentElement!.getBoundingClientRect();
-          const fits = [...el.querySelectorAll("input, select, button, .mf-canvas, .chart-surface")].every(child => {
+          const failures = [...el.querySelectorAll("input, select, button, .mf-canvas, .chart-surface")].flatMap(child => {
             const r = child.getBoundingClientRect();
-            return r.left >= box.left - 1 && r.right <= box.right + 1;
+            if (r.left >= box.left - 1 && r.right <= box.right + 1) return [];
+            const style = getComputedStyle(child);
+            const ancestry = [];
+            for (let ancestor = child.parentElement; ancestor && ancestor !== el; ancestor = ancestor.parentElement) {
+              const ar = ancestor.getBoundingClientRect(), as = getComputedStyle(ancestor);
+              ancestry.push({tag:ancestor.tagName, cls:ancestor.className, width:ar.width,
+                scrollWidth:ancestor.scrollWidth, grid:as.gridTemplateColumns, display:as.display,
+                minWidth:as.minWidth, maxWidth:as.maxWidth, overflow:as.overflowX});
+            }
+            return [{tag:child.tagName, cls:child.getAttribute("class"), label:child.getAttribute("aria-label") || child.textContent?.trim(), left:r.left-box.left, right:r.right-box.left, width:r.width, minWidth:style.minWidth, margin:style.margin, ancestry}];
           });
-          return fits && box.left >= parent.left - 1 && box.right <= parent.right + 1;
+          return {columnWidth:box.width, gridWidth:parent.width, columnFits:box.left >= parent.left - 1 && box.right <= parent.right + 1, failures};
         });
-        expect(bounds, column).toBe(true);
+        expect(overflowingControls, JSON.stringify(overflowingControls, null, 2)).toMatchObject({columnFits:true, failures:[]});
       }
       const old = await minimum.inputValue();
       await minimum.fill(String(Number(old) - 1));
