@@ -243,6 +243,8 @@ jobs:
   fis-layout-diagnostics:
     if: github.event_name == 'push' && github.ref == 'refs/heads/integration/v1.4-pr11-mint' && contains(github.event.head_commit.message, '[fis-layout-diagnostics]')
     runs-on: ubuntu-latest
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -253,7 +255,7 @@ jobs:
       - working-directory: frontend
         run: npm ci && npx playwright install --with-deps chromium
       - working-directory: frontend
-        run: npx playwright test e2e/fis-editor-control-layout.spec.ts --reporter=line
+        run: npx playwright test e2e/fis-editor-control-layout.spec.ts e2e/accessibility-baseline.spec.ts e2e/native-edit-demo.spec.ts e2e/strict-expert-rules.spec.ts e2e/visual-foundation.spec.ts e2e/studio-compact-shell.spec.ts --reporter=line
       - if: always()
         uses: actions/upload-artifact@v4
         with:

@@ -1620,7 +1620,7 @@ details.run-provenance { display: block; }
 .project-identity .status-badge { flex:none; }
 .project-divider { color:var(--rf-border-strong); font-size:22px; font-weight:300; }
 .command-actions,.context-tools { display:flex; align-items:center; justify-content:flex-end; gap:8px; min-width:0; }
-.tool-button,.icon-button { min-height:36px; border:1px solid transparent; border-radius:7px; color:var(--rf-text); background:transparent; cursor:pointer; padding:6px 12px; white-space:nowrap; display:inline-flex; gap:6px; align-items:center; justify-content:center; font-weight:550; transition:background-color 150ms,border-color 150ms; }
+.tool-button,.icon-button { min-height:36px; border:1px solid transparent; border-radius:7px; color:var(--rf-text); background:transparent; cursor:pointer; padding:6px 12px; white-space:nowrap; display:inline-flex; gap:6px; align-items:center; justify-content:center; font-weight:550; transition:border-color 150ms; }
 .icon-button { width:36px; padding:6px; }
 .icon-button svg,.tool-button svg { width:20px; height:20px; flex:none; }
 .tool-button:not(:disabled):hover,.icon-button:not(:disabled):hover { background:var(--rf-bg-hover); }

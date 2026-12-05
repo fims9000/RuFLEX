@@ -262,7 +262,7 @@ for (const theme of ["dark", "light"] as const) {
     await page.screenshot({path: testInfo.outputPath('expert-workflow-complete.png'), fullPage: true});
     const batchId = await batches.inputValue();
     const navigation = page.getByRole('navigation', {name: label('Workbench navigation', 'Разделы Studio')});
-    await (ru ? navigation.getByRole('button', {name:'Проект', exact:true}) : navigation.getByTitle('PROJECT')).click();
+    await navigation.getByRole('button', {name:label('History','История'), exact:true}).click();
     await page.getByTestId('lineage-object-list').locator(`[data-lineage-object-id="${batchId}"]`).click();
     await expect(panel.getByLabel(label('Saved batch', 'Сохранённый пакет'))).toHaveValue(batchId);
     await expect(panel.getByTestId('expert-batch-result')).toContainText('VALIDATION');
