@@ -46,7 +46,7 @@ for (const theme of ["light", "dark"] as const) {
     await (ru ? nav.getByRole("button", {name:"Доказательства",exact:true}) : nav.getByTitle("EVIDENCE")).click();
     await expect(page.locator("html")).toHaveAttribute("data-ruflex-theme",theme);
     await page.setViewportSize({width: 900,height: 900});
-    await page.getByRole("button", {name: label("Hide properties", "Скрыть свойства"),exact:true}).click();
+    if (await page.getByRole("button", {name: label("Hide properties", "Скрыть свойства"),exact:true}).isVisible()) await page.getByRole("button", {name: label("Hide properties", "Скрыть свойства"),exact:true}).click();
     const version = page.locator('[data-ruflex-action="expert_rules.select_revision"]');
     const ed = page.getByTestId("native-parameter-editor");
     const act = (name: string) => ed.locator(`[data-ruflex-action="native_edit.${name}"]`);
