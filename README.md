@@ -1,11 +1,8 @@
-> **Linux x64:** используйте [START_HERE_RU.md](START_HERE_RU.md) — `bash INSTALL.sh`, затем `bash START.sh`. [Результаты Linux-проверок](docs/integration/v14-source/LINUX_REPORT_RU.md). Исторические Windows-статусы ниже сохранены для контекста.
+# RuFLEX V1.4 Alpha
 
-# RuFLEX V1.4 Integration Candidate
+**Linux x64 / Studio — предварительная версия (alpha), не production-релиз.** Объединены PR №11 и архив V1.4. Для установки используйте [START_HERE_RU.md](START_HERE_RU.md): `bash INSTALL.sh`, затем `bash START.sh`. Интерфейс по умолчанию русскоязычный.
 
-**Интеграционный кандидат PR №11 + V1.4, не стабильный релиз.** Новые функции объединены; полная квалификация требуется отдельно. Интерфейс Studio по умолчанию на
-русском. Начните с [актуальной инструкции Windows](00_START_RU.md).
-Исторические заметки и научные документы относятся к их прежним ревизиям; актуальный ограниченный scope Windows указан в 00_START_RU.md.
-Это не стабильная production-версия и не обновление frozen-исследований.
+Квалификация конкретной сборки подтверждается успешными [GitHub Actions](https://github.com/fims9000/RuFLEX/actions) и артефактом `RuFLEX-V1.4-Alpha-linux-x64` с SHA256 и идентификатором исходного коммита. До прохождения всех обязательных проверок ветка остаётся кандидатом. Windows — экспериментальная поддержка, не входит в критерии этой alpha-поставки; [историческая инструкция](00_START_RU.md). Научные протоколы и замороженные результаты не изменяются.
 
 **RuFLEX is a local-first engineering Studio for building, inspecting and
 auditing fuzzy, neuro-fuzzy and classical ML systems as persistent evidence
@@ -48,7 +45,7 @@ The corresponding [Studio action inventory](frontend/e2e/action-inventory.json)
 links real controls to their persisted outcome and browser route.
 ## Historical release and frozen research status
 
-- **Frozen product checkpoint:** RuFLEX V1.0.1 (current development: V1.4 Beta Candidate).
+- **Frozen product checkpoint:** RuFLEX V1.0.1 (current development: V1.4 Alpha).
 - **Product reference commit:** `8bbd46b2a349db88b98f8cbbbe95e18650c17569`.
   This identifies the inspected V1.0.1 product state; later documentation-only
   commits do not change its product subject or frozen research artifacts.

@@ -37,7 +37,7 @@ const workbenchIcons = { PROJECT: House, DATA: Database, MODELS: Cube, STUDIES: 
 const workbenchLabels = { PROJECT: "Проект", DATA: "Данные", MODELS: "Модели", STUDIES: "Обучение", ANALYSES: "Анализ", EVIDENCE: "Доказательства" };
 const workbenchRailLabels = workbenchLabels;
 const workbenchDisplayEn = { PROJECT: "Project", DATA: "Data", MODELS: "Models", STUDIES: "Training", ANALYSES: "Analysis", EVIDENCE: "Evidence" };
-const releaseVersion = "V1.4 Beta Candidate";
+const releaseVersion = "V1.4 Alpha";
 export function AppShell({
   children,
   workspaceFooter,

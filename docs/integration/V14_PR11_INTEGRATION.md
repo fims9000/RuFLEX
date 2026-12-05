@@ -23,3 +23,9 @@ Nineteen textual conflicts were resolved. Exact existing research, experiments, 
 ## Qualification
 
 First full Python run before the last fixes: 931 passed, 8 skipped, 3 failed. The failures were the expected registry inventory, forbidden name dispatch, and forbidden eager startup import. All were addressed; a focused rerun covering them plus external prediction, statistics and a new joint Gaussian/Sigmoid regression passed 48 tests. Full post-fix backend results and browser/build/security status must be recorded separately. Do not treat the candidate as a stable release, a fully qualified installer, or a new frozen scientific experiment.
+
+## Alpha qualification gate
+
+The integrated branch is a descendant of both PR #11 and the reconstructed archive (neither comparison reports removed paths). Internal package versions now target 1.4.0a0 / 1.4.0-alpha.0; only the two root npm version fields and the corresponding installer lock checksum changed, not the dependency graph. Historical receipts above remain historical. The Linux release artifact is generated only after all required CI jobs including fresh install, real Vite/Chromium launcher, full EN/RU Playwright and strict visual checks pass. Windows is experimental and not a gate. No frozen research artifacts or claims are changed.
+
+Original npm lock SHA256: `83a0dd37eefb30667ff4477a8d27064b6326cf01c179b7d9a206f425ce2b0010`. Alpha metadata-only lock SHA256: `bb9bdd29e48634563c5cfb71b01b2544b8f5ba831a96f86bebda7f13e406423f`.

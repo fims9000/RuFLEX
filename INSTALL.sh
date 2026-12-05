@@ -16,7 +16,7 @@ install_studio() {
   node frontend/scripts/check-node-version.mjs
   npm --version
   command -v sha256sum >/dev/null || fail 'sha256sum (coreutils) is required.'
-  local expected='83a0dd37eefb30667ff4477a8d27064b6326cf01c179b7d9a206f425ce2b0010'
+  local expected='bb9bdd29e48634563c5cfb71b01b2544b8f5ba831a96f86bebda7f13e406423f'
   printf '%s  frontend/package-lock.json\n' "$expected" | sha256sum --check -
   unset PYTHONHOME PYTHONPATH PIP_TARGET PIP_PREFIX PIP_USER
   export PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1

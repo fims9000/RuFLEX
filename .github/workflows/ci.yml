@@ -161,7 +161,7 @@ jobs:
       - name: Check dependency vulnerabilities
         run: |
           cd "$RUNNER_TEMP/ruflex-alpha/frontend"
-          npm audit --audit-level=high
+          npm audit --audit-level=low
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -170,6 +170,7 @@ jobs:
           if-no-files-found: ignore
 
   linux-alpha-package:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/integration/v1.4-pr11-mint'
     runs-on: ubuntu-latest
     needs: [backend-tests, backend-compile, runtime-matrix, frontend-unit, frontend-build, storybook-build, diff-check, playwright-full, source-archive-smoke, linux-alpha-install]
     steps:
@@ -186,4 +187,55 @@ jobs:
         with:
           name: RuFLEX-V1.4-Alpha-linux-x64
           path: release/
+          if-no-files-found: error
+
+  visual-baseline-candidate:
+    # Explicit, one-shot capture on integration only. Never modify integration or master.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/integration/v1.4-pr11-mint' && contains(github.event.head_commit.message, '[visual-baseline-candidate]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "26.12.0", cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: python -m pip install -e '.[dev,studio]'
+      - working-directory: frontend
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Capture proposed Linux baselines while preserving route assertions
+        working-directory: frontend
+        run: npx playwright test e2e/visual-foundation.spec.ts e2e/studio-compact-shell.spec.ts --update-snapshots=all --reporter=line
+      - name: Capture Russian baseline
+        working-directory: frontend
+        env:
+          VITE_RUFLEX_UI_LANG: ru
+        run: npx playwright test e2e/studio-russian-ui.spec.ts --update-snapshots=all --reporter=line --output=test-results-ru
+      - name: Publish review-only branch (not acceptance)
+        run: |
+          set -euo pipefail
+          git add -- frontend/e2e/visual-foundation.spec.ts-snapshots/*-linux.png frontend/e2e/studio-compact-shell.spec.ts-snapshots/*-linux.png frontend/e2e/studio-russian-ui.spec.ts-snapshots/*-linux.png
+          git diff --cached --name-only
+          test "$(git diff --cached --name-only | wc -l)" -eq 7
+          if git diff --cached --name-only | grep -vE '^frontend/e2e/(visual-foundation|studio-compact-shell|studio-russian-ui)\.spec\.ts-snapshots/[^/]+-linux\.png$'; then
+            echo "Unexpected staged path"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Propose Mint Alpha visual baselines for review"
+          git push origin "HEAD:refs/heads/integration/v1.4-visual-review-$GITHUB_SHA"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mint-alpha-visual-review
+          path: |
+            frontend/e2e/visual-foundation.spec.ts-snapshots/*-linux.png
+            frontend/e2e/studio-compact-shell.spec.ts-snapshots/*-linux.png
+            frontend/e2e/studio-russian-ui.spec.ts-snapshots/*-linux.png
+            frontend/test-results/
+            frontend/test-results-ru/
           if-no-files-found: error
