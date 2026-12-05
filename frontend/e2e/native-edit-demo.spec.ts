@@ -169,7 +169,7 @@ for (const theme of ["light","dark"] as const) {
     await close();
     await open(true);
     const navigation = page.getByRole("navigation", {name:tr("Workbench navigation","Разделы Studio")});
-    await navigation.getByRole("button",{name:tr("Project","Проект"),exact:true}).click();
+    await (ru ? navigation.getByRole("button", {name:"Проект", exact:true}) : navigation.getByTitle("PROJECT")).click();
     await page.getByTestId("lineage-object-list").locator(`[data-lineage-object-id="${child.revision_id}"]`).click();
     await expect(version).toHaveValue(child.revision_id);
     await native("open").click();
