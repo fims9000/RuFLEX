@@ -103,13 +103,13 @@ for (const theme of ["light","dark"] as const) {
         expect(fitRequests).toHaveLength(1);
         expect(ordinaryFits).toEqual([]);
       }
-      await settings.getByLabel("Seed обучения",{exact:true}).fill("19");
+      await settings.getByLabel("Случайное зерно обучения",{exact:true}).fill("19");
       await guard();
       await settings.getByLabel("Нормализация обучения",{exact:true}).selectOption("minmax");
       await guard();
       await settings.getByLabel("Правил на слой",{exact:true}).fill("6");
       await guard();
-      await settings.getByLabel("Seed разбиения",{exact:true}).fill("33");
+      await settings.getByLabel("Случайное зерно разбиения",{exact:true}).fill("33");
       await guard();
       await page.getByLabel("Модель для обучения",{exact:true}).selectOption("linear_regression");
       await guard();
