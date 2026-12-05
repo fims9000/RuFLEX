@@ -1,7 +1,7 @@
 @import "@gravity-ui/uikit/styles/styles.css";
 
 /* Shared workbench palette: science takes the foreground, chrome stays neutral. */
-:root, [data-ruflex-theme="light"] {
+html:root, html[data-ruflex-theme="light"] {
   color-scheme: light;
   --rf-bg-app: #F5F8F6; --rf-bg-canvas: #F5F8F6; --rf-bg-surface: #FFFFFF; --rf-bg-surface-2: #FBFDFB; --rf-bg-surface-3: #EDF5F0; --rf-bg-hover: #E4F5EB;
   --rf-border: #E0E9E3; --rf-border-strong: #84998D; --rf-text: #20302B; --rf-text-secondary: #52675E; --rf-text-muted: #52675E;
@@ -9,7 +9,7 @@
   --g-color-base-brand: #BFE8D5; --g-color-base-brand-hover: #ABDCC6; --rf-action-bg: #BFE8D5; --rf-action-bg-hover: #ABDCC6; --rf-action-text: #21493C; --rf-mint-strong: #78B7A2;
   --rf-success: #256B46; --rf-success-bg: #E7F4EC; --rf-warning: #8A5015; --rf-warning-bg: #FFF3D9; --rf-danger: #A02E36; --rf-danger-bg: #FDEBEC; --rf-info: #315B80; --rf-info-bg: #EAF0FA; --rf-illustration-secondary: #315B80;
 }
-[data-ruflex-theme="dark"] {
+html:root[data-ruflex-theme="dark"] {
   color-scheme: dark;
   --rf-bg-app: #192321; --rf-bg-canvas: #192321; --rf-bg-surface: #222E2A; --rf-bg-surface-2: #26332E; --rf-bg-surface-3: #304139; --rf-bg-hover: #293E34;
   --rf-border: #35463E; --rf-border-strong: #81988A; --rf-text: #E9F3ED; --rf-text-secondary: #AABFB4; --rf-text-muted: #AABFB4;
