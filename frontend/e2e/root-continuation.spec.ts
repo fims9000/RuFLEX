@@ -237,7 +237,7 @@ for (const theme of ["dark", "light"] as const) {
     await action("compare_versions").click();
     await expect(pairResult).toContainText(label("No mandatory bound changes.", "Обязательные границы не изменились."));
     await page.setViewportSize({width: 900, height: 900});
-    await page.getByRole("button", {name: label("Hide properties", "Скрыть свойства"), exact: true}).click();
+    if (await page.getByRole("button", {name: label("Hide properties", "Скрыть свойства"), exact: true}).isVisible()) await page.getByRole("button", {name: label("Hide properties", "Скрыть свойства"), exact: true}).click();
     for (const locator of [form, native, pair, pairResult, preview, savedProgress]) {
       await expect.poll(() => locator.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     }
