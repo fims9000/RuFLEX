@@ -251,7 +251,8 @@ for (const theme of ["dark", "light"] as const) {
     await open();
     await expect(panel.getByLabel(label('Saved batch', 'Сохранённый пакет')).locator('option')).toHaveCount(3);
     await page.setViewportSize({width: 900, height: 900});
-    await page.getByRole('button', {name: label('Hide properties', 'Скрыть свойства'), exact: true}).click();
+    const hideProperties = page.getByRole('button', {name: label('Hide properties', 'Скрыть свойства'), exact: true});
+    if (await hideProperties.isVisible()) await hideProperties.click();
     const batches = panel.getByLabel(label('Saved batch', 'Сохранённый пакет'));
     const values = await batches.locator('option').evaluateAll(options =>
       options.map(option => (option as HTMLOptionElement).value));
