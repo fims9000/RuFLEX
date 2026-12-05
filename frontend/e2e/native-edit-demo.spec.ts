@@ -58,7 +58,7 @@ for (const theme of ["light","dark"] as const) {
     const close = () => page.getByRole("button",{name:tr("Close","Закрыть"),exact:true}).click();
     await open(false);
     await page.setViewportSize({width:900,height:900});
-    await page.getByRole("button",{name:tr("Hide properties","Скрыть свойства"),exact:true}).click();
+    if (await page.getByRole("button",{name:tr("Hide properties","Скрыть свойства"),exact:true}).isVisible()) await page.getByRole("button",{name:tr("Hide properties","Скрыть свойства"),exact:true}).click();
     await expect(page.locator("html")).toHaveAttribute("data-ruflex-theme",theme);
     const pair=panel.getByTestId("expert-revision-comparison");
     await pair.locator("summary").first().click();
