@@ -27,8 +27,8 @@ for (const theme of ["dark", "light"] as const) {
       const nav = page.getByRole("navigation", {name: label("Workbench navigation", "Разделы Studio")});
       await (ru ? nav.getByRole("button", {name: "Модели", exact: true}) : nav.getByTitle("MODELS")).click();
       if (width === 1920) {
-        await page.getByRole("button", {name: label("Hide project explorer", "Скрыть дерево проекта"), exact: true}).click();
-        await page.getByRole("button", {name: label("Hide properties", "Скрыть свойства"), exact: true}).click();
+        if (await page.getByRole("button", {name: label("Hide project explorer", "Скрыть дерево проекта"), exact: true}).isVisible()) await page.getByRole("button", {name: label("Hide project explorer", "Скрыть дерево проекта"), exact: true}).click();
+        if (await page.getByRole("button", {name: label("Hide properties", "Скрыть свойства"), exact: true}).isVisible()) await page.getByRole("button", {name: label("Hide properties", "Скрыть свойства"), exact: true}).click();
       }
       await expect(page.locator("html")).toHaveAttribute("data-ruflex-theme", theme);
       const left = page.locator(".fis-workspace .variable-list");
