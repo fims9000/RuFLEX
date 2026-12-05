@@ -633,6 +633,9 @@ summary:focus-visible,
 }
 .mf-editor.rich input[type="range"] {
   padding: 0;
+  /* Chromium adds a 2px UA margin outside the full-width border box.
+     A range in the last grid track must not extend past its FIS column. */
+  margin: 0;
 }
 .rule-engineering {
   display: grid;
