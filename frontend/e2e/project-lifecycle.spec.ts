@@ -290,7 +290,7 @@ test("E2E-06 Studio starts without a Streamlit execution path", async ({ page })
   await page.goto("/");
   await expect(page.getByText("Backend connected", { exact: true })).toBeVisible();
   await expect(page.locator(".brand strong")).toHaveText("RuFLEX");
-  await expect(page.locator(".brand").getByText("V1.4 Beta Candidate", { exact: true })).toBeVisible();
+  await expect(page.locator(".brand").getByText("V1.4 Alpha", { exact: true })).toBeVisible();
 });
 
 test("E2E-07 persists a content-addressed artifact and restores its Studio inventory", async ({ page }) => {

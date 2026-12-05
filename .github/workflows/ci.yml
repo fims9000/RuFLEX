@@ -262,3 +262,54 @@ jobs:
           name: fis-layout-diagnostics
           path: frontend/test-results/
           if-no-files-found: ignore
+
+  linux-alpha-closeout:
+    # One-shot release authorization: only the explicitly marked integration
+    # commit, only after ALL required jobs and packaging have succeeded.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/integration/v1.4-pr11-mint' && contains(github.event.head_commit.message, '[alpha-closeout]')
+    needs: [linux-alpha-package, fis-layout-diagnostics]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: RuFLEX-V1.4-Alpha-linux-x64
+          path: release
+      - name: Verify the exact qualified source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(cat release/SOURCE_COMMIT)" = "$GITHUB_SHA"
+          (cd release && sha256sum --strict --check SHA256SUMS)
+          gzip -dc release/RuFLEX-V1.4-Alpha-linux-x64.tar.gz > "$RUNNER_TEMP/alpha.tar"
+          test "$(git get-tar-commit-id < "$RUNNER_TEMP/alpha.tar")" = "$GITHUB_SHA"
+          git archive --format=tar --prefix=RuFLEX_Linux/ "$GITHUB_SHA" | cmp - "$RUNNER_TEMP/alpha.tar"
+          echo "Verified archive bytes, SHA256, and source commit."
+      - name: Fast-forward master only if both branch heads are unchanged
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected_master=2333ca7b9961efccd8ca4db87db9ffa553a4285a
+          remote_sha() { git ls-remote --exit-code origin "$1" | cut -f1; }
+          test "$(remote_sha refs/heads/integration/v1.4-pr11-mint)" = "$GITHUB_SHA"
+          test "$(remote_sha refs/heads/master)" = "$expected_master"
+          git merge-base --is-ancestor "$expected_master" "$GITHUB_SHA"
+          # No force update, no tag, no release publication, no research changes.
+          git push origin "$GITHUB_SHA:refs/heads/master"
+          test "$(remote_sha refs/heads/master)" = "$GITHUB_SHA"
+          {
+            echo "## RuFLEX V1.4 Alpha"
+            echo "Qualified Linux source commit: `$GITHUB_SHA`"
+            echo "Master fast-forward verified."
+            echo 'Windows native launch is experimental and not qualified.'
+            echo 'Archive checksum:'
+            echo '~~~'
+            cat release/SHA256SUMS
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
