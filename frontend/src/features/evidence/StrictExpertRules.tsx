@@ -460,11 +460,11 @@ function StrictExpertRulesForRun({ project, run }: { project: ProjectSummary; ru
         </option>)}
       </select>
     </label>
-    {(run.model_kind === "deep_fuzzy_feature_learning" || run.model_spec.membership_kind === "sigmoid") &&
+    {(run.model_kind === "deep_fuzzy_feature_learning" || run.model_spec?.membership_kind === "sigmoid") &&
       <p data-testid="native-continuation-scope">{ui(
       "Continue from saved weights and inspect versions. Manual scalar edits are not supported for this model.",
       "Дообучение из сохранённых весов и просмотр версий. Ручная правка параметров этой модели пока недоступна.")}</p>}
-    {revisionId !== undefined && run.model_kind === "flat_neuro_fuzzy" && (run.model_spec.membership_kind ?? "gaussian") === "gaussian" && <NativeParameterEditor session={session} runId={runId} revision={revisionId}
+    {revisionId !== undefined && run.model_kind === "flat_neuro_fuzzy" && (run.model_spec?.membership_kind ?? "gaussian") === "gaussian" && <NativeParameterEditor session={session} runId={runId} revision={revisionId}
       modelSha={selected ? selectedRevision?.model_sha256 : run.model_artifact_sha256}
       preprocessingSha={run.preprocessing_artifact_sha256} readOnly={project.read_only} canSave={canWrite}
       onCommit={(draft, preview) => {

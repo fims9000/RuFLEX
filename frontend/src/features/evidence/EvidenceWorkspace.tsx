@@ -1208,7 +1208,7 @@ export function EvidenceWorkspace({
       </div>
 
       {project && run?.task === "regression" && (run.model_kind === "deep_fuzzy_feature_learning" ||
-        (run.model_kind === "flat_neuro_fuzzy" && ["gaussian", "sigmoid"].includes(String(run.model_spec.membership_kind ?? "gaussian")))) &&
+        (run.model_kind === "flat_neuro_fuzzy" && ["gaussian", "sigmoid"].includes(String(run.model_spec?.membership_kind ?? "gaussian")))) &&
         <StrictExpertRules key={`${project.session_id}:${run.run_id}`} project={project} run={run} />}
 
       {treeEvidenceHydrationStatus === "loading" && <p role="status">{ui("Checking saved structural trace…", "Проверка сохранённой трассы…")}</p>}
