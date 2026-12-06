@@ -23,7 +23,7 @@ from ruflex.data.datasets import TabularDataset
 from ruflex.runtime import builtin_runtime_registry
 
 
-def create_model(tmp_path, *, kind="linear_regression", task="regression", mode="minmax", categorical=False, explicit=False):
+def create_model(tmp_path, *, kind="linear_regression", task="regression", mode="minmax", categorical=False, explicit=False, membership_kind="gaussian"):
     root = tmp_path / "project"
     client = TestClient(app)
     session = client.post("/api/projects", json={"path":str(root), "name":"External prediction test"}).json()["session_id"]
@@ -41,7 +41,8 @@ def create_model(tmp_path, *, kind="linear_regression", task="regression", mode=
     split = create_split_contract(root, family="RANDOM", split_seed=31) if explicit else None
     run = train_model(root, model_kind=kind, seed=31, split_contract_id=str(split.split_id) if split else None,
         normalization=mode, max_epochs=2, max_rules=3, n_estimators=3, max_depth=2, hidden_units=4,
-        batch_size=16, patience=2, hidden_stages=1, group_size=2, concepts_per_block=1, learning_rate=.03)
+        batch_size=16, patience=2, hidden_stages=1, group_size=2, concepts_per_block=1, learning_rate=.03,
+        **({"membership_kind":membership_kind} if kind == "flat_neuro_fuzzy" else {}))
     return client, root, session, run, source
 
 
@@ -254,3 +255,81 @@ def test_external_rejects_damaged_split_metadata(tmp_path, monkeypatch):
     response = call(client, session, run, b'x,z\n49,4\n')
     assert response.status_code == 422, response.text
     assert 'disjoint' in response.json()['detail']
+
+
+def test_saved_external_forecast_rejects_mismatched_training_run(tmp_path, monkeypatch):
+    """A hash-valid result cannot claim a different, existing TrainingRun."""
+    from ruflex.application.artifacts import ArtifactMetadata
+    from ruflex.application.external_prediction import MEDIA_TYPE
+
+    client, root, session, run, _ = create_model(tmp_path)
+    other = train_model(root, model_kind="decision_tree", seed=31, max_depth=2)
+    receipt = call(client, session, run, b"x,z\n49,4\n").json()
+    result = receipt["result"]
+    result["run_id"] = str(other.run_id)
+    store = ArtifactStore(root)
+    forged = store.ingest_bytes(json.dumps(result).encode(), metadata=ArtifactMetadata(
+        media_type=MEDIA_TYPE, source_kind="generated", parent_artifacts=[
+            result["input_sha256"], result["model_artifact_sha256"], result["preprocessing_artifact_sha256"]]))
+    prevent_fit_and_original_read(monkeypatch, run)
+    reopened = client.post("/api/projects/open", json={"path":str(root), "read_only":True}).json()["session_id"]
+    url = f"/api/projects/{reopened}/external-predictions"
+    assert client.get(f"{url}/{receipt['artifact_sha256']}").status_code == 200
+    for path in (f"{url}/{forged.sha256}", f"{url}/{forged.sha256}/csv", url):
+        response = client.get(path)
+        assert response.status_code == 422, response.text
+
+
+@pytest.mark.parametrize("parent", ["input_sha256", "model_artifact_sha256", "preprocessing_artifact_sha256"])
+def test_saved_external_forecast_rejects_corrupted_parent(tmp_path, monkeypatch, parent):
+    client, root, session, run, _ = create_model(tmp_path)
+    receipt = call(client, session, run, b"x,z\n49,4\n").json()
+    store = ArtifactStore(root)
+    store._blob(receipt["result"][parent]).write_bytes(b"corrupt")
+    prevent_fit_and_original_read(monkeypatch, run)
+    reopened = client.post("/api/projects/open", json={"path":str(root), "read_only":True}).json()["session_id"]
+    url = f"/api/projects/{reopened}/external-predictions"
+    for path in (f"{url}/{receipt['artifact_sha256']}", f"{url}/{receipt['artifact_sha256']}/csv", url):
+        response = client.get(path)
+        assert response.status_code == 422, response.text
+
+
+@pytest.mark.parametrize("kind,membership", [
+    ("flat_neuro_fuzzy", "gaussian"), ("flat_neuro_fuzzy", "sigmoid"),
+    ("deep_fuzzy_feature_learning", "gaussian"),
+])
+def test_saved_external_forecast_reopens_after_dataset_change(tmp_path, monkeypatch, kind, membership):
+    """Historical forecast uses its own frozen run, not the current dataset."""
+    client, root, session, run, _ = create_model(tmp_path, kind=kind, explicit=True, membership_kind=membership)
+    response = call(client, session, run, b"x,z\n49,4\n52,8\n")
+    assert response.status_code == 201, response.text
+    receipt = response.json()
+    replacement = client.post("/api/projects/dataset/confirm", json={"session_id":session,
+        "csv_text":"other,target\n1,2\n2,4\n3,6\n4,8\n5,10\n", "target":"target", "task":"regression", "id_columns":[]})
+    assert replacement.status_code == 200, replacement.text
+    before = {p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
+              for p in root.rglob("*") if p.is_file()}
+    prevent_fit_and_original_read(monkeypatch, run)
+    reopened = client.post("/api/projects/open", json={"path":str(root), "read_only":True}).json()["session_id"]
+    url = f"/api/projects/{reopened}/external-predictions"
+    digest = receipt["artifact_sha256"]
+    assert client.get(f"{url}/{digest}").json() == receipt
+    assert client.get(url).json()[0]["artifact_sha256"] == digest
+    assert client.get(f"{url}/{digest}/csv").status_code == 200
+    assert before == {p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
+                      for p in root.rglob("*") if p.is_file()}
+
+
+def test_saved_external_forecast_missing_run_and_transform_do_not_recreate_directories(tmp_path):
+    client, root, session, run, _ = create_model(tmp_path)
+    receipt = call(client, session, run, b"x,z\n49,4\n").json()
+    reopened = client.post("/api/projects/open", json={"path":str(root), "read_only":True}).json()["session_id"]
+    url = f"/api/projects/{reopened}/external-predictions/{receipt['artifact_sha256']}"
+    for directory in (root / "data" / "transforms", root / "runs"):
+        backup = directory.with_name(directory.name + "-backup")
+        directory.rename(backup)
+        try:
+            assert client.get(url).status_code == 422
+            assert not directory.exists()
+        finally:
+            backup.rename(directory)

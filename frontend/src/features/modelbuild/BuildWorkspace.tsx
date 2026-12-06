@@ -141,8 +141,9 @@ function membershipOption(variable: FuzzyVariable): EChartsOption {
   );
   return {
     tooltip: { trigger: "axis" },
-    legend: { data: variable.terms.map((t) => t.name) },
-    grid: { left: 44, right: 18, top: 36, bottom: 30 },
+    // Keep the legend in its own row, not over the lower numeric axis.
+    legend: { type: "scroll", top: 4, left: "center", data: variable.terms.map((t) => t.name) },
+    grid: { left: 44, right: 18, top: 46, bottom: 32 },
     xAxis: { type: "value", min: variable.minimum, max: variable.maximum },
     yAxis: { type: "value", min: 0, max: 1 },
     series: variable.terms.map((term) => ({

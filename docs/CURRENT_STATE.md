@@ -1,7 +1,7 @@
 # RuFLEX V1.0.1 reference state
 
-Historical product checkpoint. Current development is V1.3 Alpha; see
-[README](../README.md) and [V1.3 status](PRODUCT_V1_3_STATUS.md).
+Historical product checkpoint. Current development is V1.4 Alpha; see
+[README](../README.md) and [V1.4 release status](releases/V1_4_ALPHA_RU.md).
 This is the short technical passport for the frozen Product V1.0.1 state.
 Historical protocols and QA receipts retain the state at their original
 freezes; use this file and the root [README](../README.md) for the current

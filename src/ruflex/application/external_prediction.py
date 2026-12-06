@@ -20,7 +20,7 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, roc_auc_score, average_precision_score
 
-from ruflex.application.artifacts import ArtifactMetadata, ArtifactRef, ArtifactStore
+from ruflex.application.artifacts import ArtifactIntegrityError, ArtifactMetadata, ArtifactRef, ArtifactStore
 from ruflex.application.datasets import (DatasetContract, SplitContract, _fitted_transform_steps, _rows_hash, _split_identity,
                                          _validate_role_rows, load_frozen_transform_pipeline_contract, row_identity)
 from ruflex.application.model_runtime import _apply_frozen_preprocessing, predict_persisted_run, probability_prediction
@@ -313,8 +313,49 @@ def load_external_prediction(root: Path, digest: str) -> ExternalPredictionRecei
     if record.media_type != MEDIA_TYPE or record.source_kind != "generated":
         raise ValueError("Artifact is not an external prediction result.")
     result = ExternalPrediction.model_validate_json(data)
-    if not {result.input_sha256, result.model_artifact_sha256, result.preprocessing_artifact_sha256} <= set(record.parent_artifacts):
+    parents = {result.input_sha256, result.model_artifact_sha256, result.preprocessing_artifact_sha256}
+    if parents != set(record.parent_artifacts):
         raise ValueError("External prediction provenance binding is invalid.")
+
+    # A content-addressed result can still contain a wrong run identity. Bind
+    # it to the saved run and transform without fitting, predicting, reading
+    # the active dataset, or requiring an installed execution adapter.
+    from ruflex.application.training import load_training_run
+    from ruflex.runtime.contracts import RuntimeIdentity
+
+    # Do not let the existing run loader create a missing runs directory in
+    # a read-only history request.
+    if not (root / "runs" / f"{result.run_id}.json").is_file():
+        raise ValueError("External prediction saved training run is missing.")
+    run = load_training_run(root, result.run_id)
+    if (run.run_id != result.run_id or run.model_kind != result.model_kind
+        or run.task != result.task or run.target != result.target
+        or run.feature_columns != result.feature_order
+        or run.dataset_fingerprint != result.training_dataset_fingerprint
+        or run.model_artifact_sha256 != result.model_artifact_sha256
+        or run.preprocessing_artifact_sha256 != result.preprocessing_artifact_sha256
+        or run.transform_pipeline_id != result.transform_pipeline_id
+        or not run.dataset_artifact_sha256 or result.input_sha256 == run.dataset_artifact_sha256):
+        raise ValueError("External prediction does not match its saved training run.")
+    identity = RuntimeIdentity(key=run.adapter_key, version=run.adapter_version,
+                               provider=run.adapter_provider, kind=run.adapter_kind)
+    if identity.canonical_key != result.adapter_identity:
+        raise ValueError("External prediction adapter identity does not match its saved training run.")
+    pipeline_id = UUID(result.transform_pipeline_id)
+    # The existing loader creates its directory if absent. For a history read,
+    # fail closed before calling it when the persisted directory is missing.
+    if not (root / "data" / "transforms" / f"{pipeline_id}.json").is_file():
+        raise ValueError("External prediction frozen transform is missing.")
+    pipeline = load_frozen_transform_pipeline_contract(root, pipeline_id, dataset_fingerprint=result.training_dataset_fingerprint)
+    if (pipeline.pipeline_identity != result.pipeline_identity
+        or pipeline.preprocessing_artifact_sha256 != result.preprocessing_artifact_sha256
+        or pipeline.feature_order != result.feature_order
+        or pipeline.split_contract_id != run.split.split_contract_id):
+        raise ValueError("External prediction frozen transform binding is invalid.")
+    for parent in sorted(parents):
+        verification = store.verify(ArtifactRef(sha256=parent))
+        if not verification.valid:
+            raise ArtifactIntegrityError(f"External prediction parent {parent}: {verification.message}")
     return ExternalPredictionReceipt(artifact_sha256=digest, result=result)
 
 

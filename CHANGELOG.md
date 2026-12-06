@@ -1,5 +1,17 @@
 # Changelog
 
+## V1.4 Alpha — 2026-12-05
+
+- Integrated PR #11 and the V1.4 Mint archive, including native Gaussian initialization, parameter revisions and warm-start continuation, Sigmoid Flat NF, Deep NF Research routes, and external CSV/XLSX inference.
+- Qualified the original Linux x64 source at `5fcf1956d62d8ce4b80c03e0ee4c3f5655c826fb` with fresh installation, backend/frontend, browser, and packaging checks in [CI 47548408260](https://github.com/fims9000/RuFLEX/actions/runs/47548408260). Windows remains experimental.
+- [Release scope and evidence](docs/releases/V1_4_ALPHA_RU.md).
+
+### Subsequent local candidate (not yet qualified)
+
+- Fail closed on mismatched external prediction run, adapter, frozen transform or damaged parent artifact; verify read-only reopen after changing the active dataset.
+- Separate the FIS membership legend from the numeric axis and add a real-browser geometry regression.
+- Correct current-version guides without rewriting historical receipts or frozen research.
+
 ## 1.3.0-alpha.0 — active local development baseline
 
 This is a development checkpoint, not a stable release. It consolidates

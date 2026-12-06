@@ -4,6 +4,8 @@
 
 Квалификация конкретной сборки подтверждается успешными [GitHub Actions](https://github.com/fims9000/RuFLEX/actions) и артефактом `RuFLEX-V1.4-Alpha-linux-x64` с SHA256 и идентификатором исходного коммита. До прохождения всех обязательных проверок ветка остаётся кандидатом. Windows — экспериментальная поддержка, не входит в критерии этой alpha-поставки; [историческая инструкция](00_START_RU.md). Научные протоколы и замороженные результаты не изменяются.
 
+Linux x64 qualification of the original Alpha is recorded for commit `5fcf1956d62d8ce4b80c03e0ee4c3f5655c826fb` in [CI run 47548408260](https://github.com/fims9000/RuFLEX/actions/runs/47548408260); [verified source archive](https://github.com/fims9000/RuFLEX/actions/runs/47548408260/artifacts/15945495601). See [V1.4 release status](docs/releases/V1_4_ALPHA_RU.md) for the exact revision, supported model routes and the status of subsequent changes. A later source change is not qualified merely because the original run passed.
+
 **RuFLEX is a local-first engineering Studio for building, inspecting and
 auditing fuzzy, neuro-fuzzy and classical ML systems as persistent evidence
 chains — not as a sequence of disposable notebook outputs.**
@@ -17,7 +19,7 @@ RuFLEX does not promise to solve underspecification, prove causal explanations,
 guarantee generalization or turn a confidence score into a safety claim. It
 makes the relevant product evidence explicit, linked and inspectable.
 
-## V1.3 governed runtime
+## V1.4 Alpha and the governed runtime
 
 V1.3 extends the unified runtime with persisted data-governance evidence and
 complete job-lifecycle contracts. Supported model operations remain an
@@ -59,7 +61,7 @@ links real controls to their persisted outcome and browser route.
   `SUPPORTS_H3`, one `CONTRADICTS_H3`, and 13 `INCONCLUSIVE` H3 outcomes.
 
 For the V1.0.1 reference passport and links to its frozen evidence, see
-the original repository (not fully included in this runtime archive). Current product development is tracked
+[the historical product state](docs/CURRENT_STATE.md). Current product development is tracked
 in the startup guide linked above; these changes do not revise frozen studies.
 
 ## The position
@@ -168,7 +170,7 @@ data-dependent evidence, not a claim that RuFLEX universally reduces risk.
 
 ## Product evidence, not a slide deck
 
-Historical product screenshots and receipts belong to their original revisions and are retained in this full integration checkout. The original executable capture routes remain in `frontend/e2e/product-evidence-capture.spec.ts` and `frontend/e2e/stability-lab.spec.ts`. Fresh V1.4 browser screenshots have not been generated; see the delivery report outside the runtime folder. Historical evidence does not qualify this candidate.
+Historical product screenshots and receipts belong to their original revisions and are retained in this full integration checkout. The original executable capture routes remain in `frontend/e2e/product-evidence-capture.spec.ts` and `frontend/e2e/stability-lab.spec.ts`. The original V1.4 Alpha browser evidence is available in [CI run 47548408260](https://github.com/fims9000/RuFLEX/actions/runs/47548408260), including the FIS layout and native editing diagnostics. Historical evidence and the original Alpha evidence do not qualify subsequent code changes.
 
 ## Windows: получить проверенную копию исходников
 
@@ -226,7 +228,7 @@ cd ..
 
 ### Нативная установка и запуск Windows
 
-Для V1.4 Beta Candidate используйте [00_START_RU.md](00_START_RU.md) и `INSTALL.cmd`. Это установочная копия исходников, а не готовый EXE. Чистая Windows-установка, визуальная приёмка и npm security gate не подтверждены. Сохраните прежнюю проверенную копию.
+Для экспериментальной Windows-поставки V1.4 Alpha используйте [00_START_RU.md](00_START_RU.md) и `INSTALL.cmd`. Это установочная копия исходников, а не готовый EXE. Чистая Windows-установка, визуальная приёмка и npm security gate не подтверждены. Сохраните прежнюю проверенную копию.
 
 Из нового каталога RuFLEX в обычном PowerShell (без администратора).
 Предварительно установите штатный Git, Python 3.11+ и поддерживаемый Node.js

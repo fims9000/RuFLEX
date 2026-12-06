@@ -35,6 +35,23 @@ for (const theme of ["dark", "light"] as const) {
       const minimum = left.getByLabel("Output minimum");
       await expect(minimum).toBeVisible();
       await left.evaluate(el => el.scrollIntoView({block: "start"}));
+      // The exact qualified Alpha screenshot exposed the legend sitting on
+      // top of the x-axis tick labels. Check real SVG geometry in both themes.
+      const membershipChart = page.getByLabel(label("Membership overview", "Функции принадлежности"), {exact:true});
+      const svg = membershipChart.locator(".chart-canvas svg");
+      await expect(svg).toBeVisible();
+      await expect(svg.getByText("Low", {exact:true})).toBeVisible();
+      const labels = await svg.evaluate(el => {
+        const texts = Array.from(el.querySelectorAll("text"));
+        const legends = texts.filter(t => ["Low", "Medium", "High"].includes(t.textContent?.trim() ?? ""));
+        const ticks = texts.filter(t => /^-?\d+(?:[.,]\d+)?$/.test(t.textContent?.trim() ?? ""));
+        return {legendCount:legends.length, tickCount:ticks.length,
+          gap:Math.min(...ticks.map(t => t.getBoundingClientRect().top)) -
+              Math.max(...legends.map(t => t.getBoundingClientRect().bottom))};
+      });
+      expect(labels.legendCount).toBe(3);
+      expect(labels.tickCount).toBeGreaterThan(0);
+      expect(labels.gap).toBeGreaterThanOrEqual(2);
       await page.screenshot({path: info.outputPath(`fis-${width}-${theme}.png`)});
       const overflowing = await left.evaluate(el => {
         const box = el.getBoundingClientRect();
