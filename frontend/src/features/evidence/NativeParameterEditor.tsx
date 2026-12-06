@@ -169,7 +169,7 @@ function Editor(p: Selection) {
     }
   }
   return <details className="native-parameter-editor" data-testid="native-parameter-editor">
-    <summary data-ruflex-action="native_edit.open" onClick={() => void load()}>{ui("Native parameter draft", "Черновик параметров native-модели")}</summary>
+    <summary data-ruflex-action="native_edit.open" onClick={() => void load()}>{ui("Native parameter draft", "Черновик параметров модели")}</summary>
     {loading && <p role="status">{ui("Loading verified parameters…", "Загрузка проверенных параметров…")}</p>}
     {error && <p role="alert">{error}</p>}
     {suggestion && <div>
@@ -184,7 +184,7 @@ function Editor(p: Selection) {
       <p>{p.readOnly ? ui("Read-only project. ", "Проект открыт только для чтения. ") : ""}
         {ui("Edits stay in memory. Preview creates no version.", "Правки остаются в памяти. Предпросмотр не создаёт версию.")}</p>
       <details><summary>{ui("Model identity and bits", "Идентификаторы и точные биты")}</summary><p>{ui("Selected model", "Выбранная модель")} · {p.revision ?? ui("Original model", "Исходная модель")}<br/>
-        SHA-256 · {spec.binding.parent_model_sha256}<br/>{ui("Structure", "Структура")} · {spec.binding.structure_sha256}<br/>Raw · 0x{cell.raw.bits} · Effective · 0x{cell.effective.bits}</p></details>
+        SHA-256 · {spec.binding.parent_model_sha256}<br/>{ui("Structure", "Структура")} · {spec.binding.structure_sha256}<br/>{ui("Raw · 0x", "Исходное значение · 0x")}{cell.raw.bits} {ui("· Effective · 0x", "· Фактическое значение · 0x")}{cell.effective.bits}</p></details>
       <label>{ui("Editable tensor", "Редактируемый тензор")}
         <select data-ruflex-action="native_edit.tensor" value={tensorIdx} onChange={e => {
           invalidate(); setTensor(Number(e.target.value)); setCell(0); setText("");
@@ -198,8 +198,8 @@ function Editor(p: Selection) {
         <select data-ruflex-action="native_edit.index" value={cellIdx} onChange={e => {invalidate(); setCell(Number(e.target.value)); setText("");}}>
           {tensor.values.map((v,i) => <option key={i} value={i}>[{v.index.join(", ")}] · {v.index.map((n,j) => axisNames[tensor.axes[j].kind] + " · " + tensor.axes[j].labels[n]).join(" / ")}</option>)}
         </select></label>
-      <p>Raw · <Value value={cell.raw}/><br/>Effective ({transforms[tensor.transform]}) · <Value value={cell.effective}/></p>
-      <label>{ui("New raw value", "Новое значение raw")}
+      <p>{ui("Raw ·", "Исходное значение ·")} <Value value={cell.raw}/><br/>{ui("Effective (", "Фактическое значение (")}{transforms[tensor.transform]}) · <Value value={cell.effective}/></p>
+      <label>{ui("New raw value", "Новое исходное значение")}
         <input data-ruflex-action="native_edit.value" type="text" maxLength={192} value={text} placeholder={cell.raw.decimal}
           onChange={e => {invalidate(); setText(e.target.value);}} /></label>
       <p>{ui("Use an exactly representable float32 decimal, for example 0.125.", "Введите точно представимое число float32, например 0.125.")}</p>
@@ -219,11 +219,11 @@ function Editor(p: Selection) {
           ui("No change in stored bits.", "Без изменений: исходные биты совпадают.")}
           {" · "}{ui("Retained output bounds", "Действующие границы прогноза")} · {result.bounds.length}</p>
         <dl>{result.changes.map(c => <div key={address(c)}><dt>{address(c)}{!c.changed && (" · " + ui("unchanged", "без изменений"))}</dt>
-          <dd>Raw · <Value value={c.raw_before}/> → <Value value={c.raw_after}/></dd>
-          <dd>Effective · <Value value={c.effective_before}/> → <Value value={c.effective_after}/></dd></div>)}</dl>
+          <dd>{ui("Raw ·", "Исходное значение ·")} <Value value={c.raw_before}/> → <Value value={c.raw_after}/></dd>
+          <dd>{ui("Effective ·", "Фактическое значение ·")} <Value value={c.effective_before}/> → <Value value={c.effective_after}/></dd></div>)}</dl>
         <details><summary>{ui("Exact bit changes", "Точные биты правок")}</summary>
-          {result.changes.map(c => <p key={address(c)}>{address(c)}<br/>Raw · 0x{c.raw_before.bits} → 0x{c.raw_after.bits}
-            <br/>Effective · 0x{c.effective_before.bits} → 0x{c.effective_after.bits}</p>)}</details>
+          {result.changes.map(c => <p key={address(c)}>{address(c)}<br/>{ui("Raw · 0x", "Исходное значение · 0x")}{c.raw_before.bits} → 0x{c.raw_after.bits}
+            <br/>{ui("Effective · 0x", "Фактическое значение · 0x")}{c.effective_before.bits} → 0x{c.effective_after.bits}</p>)}</details>
         <button type="button" className="tool-button" data-ruflex-action="native_edit.commit"
           disabled={p.readOnly || !p.canSave || !result.changed_count} onClick={() => {
             if (p.readOnly || !p.canSave || !p.onCommit || !result.changed_count) return;

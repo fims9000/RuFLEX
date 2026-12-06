@@ -66,6 +66,8 @@ for (const family of ["sigmoid", "deep"] as const) for (const editFirst of [fals
     let edit: any = null;
     if (editFirst) {
       await native("open").click();
+      await expect(editor.getByLabel(l("New raw value", "Новое исходное значение"))).toBeVisible();
+      await expect(editor.locator("p").filter({hasText:l("Effective (", "Фактическое значение (")}).first()).toBeVisible();
       const key = family === "sigmoid" ? "stages.0.blocks.0.block.variables.0.membership.slopes"
         : "stages.1.blocks.0.block.variables.0.membership.raw_spreads";
       await expect(native("tensor").locator("option").filter({hasText:key})).toHaveCount(1);

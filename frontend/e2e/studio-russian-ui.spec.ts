@@ -34,4 +34,55 @@ test("основной маршрут Studio отображается по-ру�
   await expect(page.getByText("Нет подтверждённых данных", { exact: true })).toBeVisible();
   await page.getByRole("navigation", { name: "Разделы Studio" }).getByRole("button", { name: "Доказательства" }).click();
   await expect(page.getByRole("heading", { name: "Вычисления и объяснения" })).toBeVisible();
+  // Technical detail panels must be readable too; opening them must not run a job.
+  const writes: string[] = [];
+  page.on("request", request => { if (request.method() === "POST") writes.push(request.url()); });
+  const advanced = page.locator("#mint-evidence-advanced");
+  await advanced.locator(":scope > summary").click();
+  await expect(advanced.getByRole("heading", { name: "Поддержка решений по телеметрии с проверкой области применения" })).toBeVisible();
+  await expect(advanced.getByRole("button", { name: "Запустить демонстрацию на телеметрии" })).toBeDisabled();
+  await expect(advanced.getByText("Сохранённых результатов проверки телеметрии нет.", { exact: true })).toBeVisible();
+  await expect(advanced.getByRole("button", { name: "Перебрать все пути дерева решений" })).toHaveCount(0);
+  await expect(advanced.getByRole("button", { name: "Проверить заданную сетку FIS" })).toHaveCount(0);
+  await expect(advanced.getByText("Telemetry decision support with review and scope safeguards", { exact: true })).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
+
+test("Сохранённое дерево: точный путь и дополнительные проверки по-русски", async ({ page }, info) => {
+  test.skip(process.env.VITE_RUFLEX_UI_LANG !== "ru", "Russian release acceptance");
+  test.setTimeout(60_000);
+  const api = "http://127.0.0.1:8010/api/projects";
+  const path = info.outputPath("tree-project");
+  const post = async (suffix: string, data: object) => {
+    const response = await page.request.post(api + suffix, { data });
+    expect(response.ok(), await response.text()).toBe(true);
+    return response.status() === 204 ? undefined : response.json();
+  };
+  const { session_id } = await post("", { path, name: "Проверка дерева" });
+  const csv_text = "x,z,target\n" + Array.from({ length: 64 }, (_, i) => `${i},${i % 7},${i > 31 ? 1 : 0}\n`).join("");
+  await post("/dataset/confirm", { session_id, csv_text, target: "target", task: "binary_classification" });
+  await post("/training/run", { session_id, model_kind: "decision_tree", seed: 42 });
+  await post("/close", { session_id });
+  await page.goto("/");
+  await page.getByLabel("Папка проекта").fill(path);
+  await page.getByRole("button", { name: "Открыть проект", exact: true }).click();
+  const nav = page.getByRole("navigation", { name: "Разделы Studio" });
+  await nav.getByRole("button", { name: "Обучение", exact: true }).click();
+  const tree = page.locator(".tree-path-panel");
+  await expect(tree.getByText("ТОЧНЫЙ ПУТЬ В ДЕРЕВЕ")).toBeVisible();
+  await tree.getByLabel("Вход дерева: x").fill("12");
+  await tree.getByLabel("Вход дерева: z").fill("2");
+  const traced = page.waitForResponse(response => response.url().endsWith("/training/tree-path") && response.request().method() === "POST");
+  await tree.getByRole("button", { name: "Проследить точный путь дерева" }).click();
+  expect((await traced).ok()).toBe(true);
+  await expect(tree.getByText(/Лист.*прогноз/)).toBeVisible();
+  await nav.getByRole("button", { name: "Доказательства", exact: true }).click();
+  const advanced = page.locator("#mint-evidence-advanced");
+  if ((await advanced.getAttribute("open")) === null) await advanced.locator(":scope > summary").click();
+  await expect(advanced.getByRole("button", { name: "Перебрать все пути дерева решений" })).toBeEnabled();
+  const enumerated = page.waitForResponse(response => response.url().endsWith("/evidence/exhaustive-lab") && response.request().method() === "POST");
+  await advanced.getByRole("button", { name: "Перебрать все пути дерева решений" }).click();
+  expect((await enumerated).ok()).toBe(true);
+  await expect(advanced.getByTestId("exhaustive-result")).toBeVisible();
 });
