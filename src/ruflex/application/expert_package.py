@@ -135,7 +135,8 @@ def verify_expert_package(data: bytes) -> dict:
     if 'run.json' not in payloads:
         raise ValueError('Expert package source run is missing.')
     run = TrainingRun.model_validate(_json(payloads['run.json']))
-    if str(run.run_id) != manifest['source_run_id'] or run.task != 'regression' or run.model_kind != 'flat_neuro_fuzzy':
+    if (str(run.run_id) != manifest['source_run_id'] or run.task != 'regression'
+            or run.model_kind not in {'flat_neuro_fuzzy', 'deep_fuzzy_feature_learning'}):
         raise ValueError('Expert package source run identity or capability is invalid.')
     revisions = {}
     for name, content in payloads.items():

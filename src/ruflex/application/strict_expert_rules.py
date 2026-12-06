@@ -30,6 +30,7 @@ from ruflex.core.enums import NormalizationMode
 from ruflex.data.datasets import DatasetConfig, NormalizationArtifact, TabularDataset
 from ruflex.domain.strict_expert_rules import ExpertBound, ExpertFineTuneConfig, ExpertModelRevision, ExpertPrediction, validate_bounds
 from ruflex.domain.training import TrainingRun
+from ruflex.models.base import RuFLEXModel
 from ruflex.models.flat_nf.model import FlatNeuroFuzzyModel
 from ruflex.models.specs import ShallowModelSpec
 from ruflex.runtime.compatibility import resolve_run_adapter
@@ -40,17 +41,31 @@ def _root(root: Path, run_id: UUID) -> Path:
     return filesystem_path(root) / "analyses" / "strict-expert-rules" / str(run_id)
 
 
+def _manual_edit_supported(run: TrainingRun) -> bool:
+    return run.model_kind == 'flat_neuro_fuzzy' and run.model_spec.get('membership_kind', 'gaussian') == 'gaussian'
+
+
 def _source(root: Path, run_id: UUID) -> TrainingRun:
     run = load_training_run(root, run_id)
-    if run.run_id != run_id or run.task != "regression" or run.model_kind != "flat_neuro_fuzzy":
-        raise ValueError("Expert bounds require a native FlatNeuroFuzzy regression run.")
-    if run.model_spec.get("membership_kind", "gaussian") != "gaussian":
-        raise ValueError("Expert editing and continuation currently require Gaussian membership.")
+    adapters = {'flat_neuro_fuzzy': 'native_flat_neuro_fuzzy',
+                'deep_fuzzy_feature_learning': 'native_deep_fuzzy_feature_learning'}
+    if run.run_id != run_id or run.task != "regression" or run.model_kind not in adapters:
+        raise ValueError("Expert bounds require a supported native neuro-fuzzy regression run.")
     identity = resolve_run_adapter(run).descriptor.identity
-    if (identity.key, identity.version, identity.provider) != ("native_flat_neuro_fuzzy", "1", "ruflex.builtin"):
-        raise ValueError("Expert bounds require the native FlatNeuroFuzzy adapter.")
+    if (identity.key, identity.version, identity.provider) != (adapters[run.model_kind], "1", "ruflex.builtin"):
+        raise ValueError("Expert bounds require the corresponding native neuro-fuzzy adapter.")
     if not run.preprocessing_artifact_sha256 or not run.split.split_identity or not run.dataset_fingerprint:
         raise ValueError("The training run must have frozen preprocessing and split provenance.")
+    if run.model_kind == 'flat_neuro_fuzzy':
+        from ruflex.models.flat_nf.membership import validate_run_membership
+        validate_run_membership(run)
+        if run.model_spec.get('membership_kind', 'gaussian') not in {'gaussian', 'sigmoid'}:
+            raise ValueError('Continuation requires Gaussian or Sigmoid membership.')
+    else:
+        binding = {'split_identity': run.split.split_identity, 'split_seed': run.split_seed,
+                   'training_seed': run.training_seed, 'preprocessing_identity': run.preprocessing_artifact_sha256}
+        if run.model_spec.get('topology_version') != 1 or run.model_spec.get('fit_binding') != binding:
+            raise ValueError('Deep continuation requires the original native topology and fit binding.')
     return run
 
 
@@ -124,6 +139,8 @@ def _check_parent(
     if revision.parent_revision_id is not None and (parent is None or parent.created_at >= revision.created_at):
         raise ValueError("Expert revision parent is missing or inconsistent.")
     if revision.schema_version == 3:
+        if not _manual_edit_supported(run):
+            raise ValueError("Manual parameter edits require Gaussian FlatNeuroFuzzy membership.")
         if (revision.audit.binding.parent_model_sha256 != (parent.model_sha256 if parent else run.model_artifact_sha256)
                 or revision.rules != (parent.rules if parent else ())):
             raise ValueError('Native edit changed its parent binding or inherited bounds.')
@@ -233,7 +250,10 @@ def _verify_fine_tune_artifact(root: Path, run: TrainingRun, child: ExpertModelR
     expected = {'source_run_id': str(run.run_id), 'parent_revision_id': str(parent.revision_id) if parent else None,
                 'split_identity': run.split.split_identity,
                 'expert_rules': [rule.model_dump(mode='json') for rule in rules]}
-    if child.schema_version == 2 or (parent and parent.schema_version == 3):
+    extended = not _manual_edit_supported(run)
+    if extended:
+        expected.update(_continuation_metadata(run))
+    if extended or child.schema_version == 2 or (parent and parent.schema_version == 3):
         expected['revision_schema_version'] = child.schema_version
         expected['input_model_sha256'] = input_sha
     if child.fine_tuning_config is not None:
@@ -251,7 +271,7 @@ def _verify_fine_tune_artifact(root: Path, run: TrainingRun, child: ExpertModelR
             raise ValueError('Published fine-tuning bundle metadata does not match its source and inherited rules.')
     except (pickle.UnpicklingError, EOFError, TypeError, KeyError, RuntimeError, OverflowError) as error:
         raise ValueError('Published fine-tuning bundle cannot be verified safely.') from error
-    if child.schema_version == 2 or (parent and parent.schema_version == 3):
+    if extended or child.schema_version == 2 or (parent and parent.schema_version == 3):
         # A new root continuation must not silently change architecture or dtype.
         from ruflex.application.native_rule_inspection import _structure_hash
         _preprocessing(root, run)
@@ -282,6 +302,8 @@ def expert_history(root: Path, run_id: UUID) -> dict:
     verification = ArtifactStore(root).verify(ArtifactRef(sha256=run.model_artifact_sha256))
     if not verification.valid:
         raise ValueError(verification.message)
+    if not _manual_edit_supported(run):
+        _load_empty_bounds_model(root, run, run.model_artifact_sha256)
     path = _root(root, run_id)
     revisions = {
         identifier: _read_revision(root, run, identifier)
@@ -333,6 +355,8 @@ def save_expert_bounds(
     verification = ArtifactStore(root).verify(ArtifactRef(sha256=digest))
     if not verification.valid:
         raise ValueError(verification.message)
+    if not _manual_edit_supported(run):
+        _load_empty_bounds_model(root, run, digest)
     return _save_revision(root, ExpertModelRevision(
         revision_id=output_id or uuid4(),
         source_run_id=run_id,
@@ -345,14 +369,66 @@ def save_expert_bounds(
     ))
 
 
+def _continuation_metadata(run: TrainingRun) -> dict:
+    if run.model_kind == 'deep_fuzzy_feature_learning':
+        return {'format': 'ruflex.deep-nf/v1', 'adapter_version': '1', 'task': run.task,
+                'feature_columns': run.feature_columns, **run.model_spec['fit_binding']}
+    return {'membership_kind': 'sigmoid', 'fit_binding': run.model_spec['fit_binding'],
+            'task': run.task, 'feature_columns': run.feature_columns}
+
+
+def _deep_revision_spec(run: TrainingRun, config: dict) -> dict:
+    return {**{k: v for k, v in run.model_spec.items() if k != 'model_kind'}, 'trained_config': config}
+
+
 def _load_model(root: Path, run: TrainingRun, digest: str, *,
-                require_exact_parameters: bool = False, generator: torch.Generator | None = None) -> FlatNeuroFuzzyModel:
+                require_exact_parameters: bool = False, generator: torch.Generator | None = None) -> RuFLEXModel:
+    if run.model_kind == 'deep_fuzzy_feature_learning':
+        from hashlib import sha256
+        from ruflex.models.deep_fuzzy_feature_learning.model import DeepFuzzyFeatureLearningModel
+        from ruflex.models.specs import HierarchicalModelSpec
+        from ruflex.runtime.contracts import PredictionRequest
+        from ruflex.runtime.deep_nf import load_deep
+        with ArtifactStore(root).open(ArtifactRef(sha256=digest)) as source:
+            data = source.read()
+        if sha256(data).hexdigest() != digest:
+            raise ValueError('Deep checkpoint bytes do not match their SHA-256.')
+        payload = _native_weights(data)
+        spec = run.model_spec if digest == run.model_artifact_sha256 else _deep_revision_spec(run, payload['config'])
+        model = DeepFuzzyFeatureLearningModel(HierarchicalModelSpec.from_dict(run.model_spec))
+        model.backend_model = load_deep(PredictionRequest(task=run.task, feature_names=tuple(run.feature_columns),
+            features=np.zeros((1, len(run.feature_columns))), artifact=data, model_spec=spec,
+            preprocessing_identity=run.preprocessing_artifact_sha256),
+            generator=generator if generator is not None else torch.Generator(device='cpu'), require_exact_parameters=True)
+        return model
     model = FlatNeuroFuzzyModel(ShallowModelSpec.from_dict(run.model_spec))
     with TemporaryDirectory(prefix="ruflex-expert-") as directory:
         bundle = Path(directory) / "model.pt"
         with ArtifactStore(root).open(ArtifactRef(sha256=digest)) as source:
             bundle.write_bytes(source.read())
-        if require_exact_parameters:
+        if run.model_spec.get('membership_kind') == 'sigmoid':
+            # A continuation is a separate artifact, not a replacement TrainingRun.
+            # Reuse the product loader, including the internal checkpoint checksum,
+            # exact tensor/config replay, original fit binding and membership axes.
+            from hashlib import sha256
+            from ruflex.models.flat_nf.membership import load_product_flat_model
+            data = bundle.read_bytes()
+            if sha256(data).hexdigest() != digest:
+                raise ValueError('Sigmoid checkpoint bytes do not match their SHA-256.')
+            try:
+                payload = _native_weights(data)
+                spec = dict(run.model_spec)
+                if digest != run.model_artifact_sha256:
+                    spec['trained_config'] = payload['config']
+                model = load_product_flat_model(bundle, spec,
+                    preprocessing_identity=run.preprocessing_artifact_sha256,
+                    task=run.task, feature_names=run.feature_columns,
+                    generator=generator if generator is not None else torch.Generator(device='cpu'))
+                if next(model.backend_model.parameters()).dtype != torch.float32:
+                    raise ValueError('Sigmoid continuation requires a native float32 checkpoint.')
+            except (pickle.UnpicklingError, EOFError, TypeError, KeyError, IndexError, AttributeError, RuntimeError, OverflowError) as error:
+                raise ValueError('Sigmoid checkpoint cannot be inspected exactly.') from error
+        elif require_exact_parameters:
             # Inspection must not describe silently cast checkpoint tensors as
             # exact stored parameters. The normal inference loader is unchanged.
             from hashlib import sha256
@@ -380,8 +456,8 @@ def _load_model(root: Path, run: TrainingRun, digest: str, *,
 
 
 def _load_empty_bounds_model(root: Path, run: TrainingRun, digest: str, *,
-                             generator: torch.Generator | None = None) -> FlatNeuroFuzzyModel:
-    """New continuation path: exact stored weights, original flat topology, finite tensors."""
+                             generator: torch.Generator | None = None) -> RuFLEXModel:
+    """Exact stored weights, original topology, finite tensors."""
     model = _load_model(root, run, digest, require_exact_parameters=True, generator=generator)
     if digest == run.model_artifact_sha256:
         record = ArtifactRecord.model_validate_json(ArtifactStore(root)._record(digest).read_bytes())
@@ -390,6 +466,26 @@ def _load_empty_bounds_model(root: Path, run: TrainingRun, digest: str, *,
                     + ([run.initialization_artifact_sha256] if run.initialization_artifact_sha256 else [])):
             raise ValueError('Original model artifact does not match its frozen dataset and preprocessing.')
     backend = model.backend_model
+    if run.model_kind == 'deep_fuzzy_feature_learning':
+        spec = model.spec
+        if (backend.input_dim != len(run.feature_columns) or backend.input_dim != spec.input_dim
+                or backend.decision_input_mode != spec.decision_input_mode or len(backend.stages) != len(spec.stages)
+                or backend.decision_layer.output_dim != 1 or spec.decision_layer.output_dim != 1):
+            raise ValueError('Deep warm-start requires the original scalar regression topology.')
+        for stage, declared in zip(backend.stages, spec.stages, strict=True):
+            if stage.name != declared.name or len(stage.blocks) != len(declared.blocks):
+                raise ValueError('Deep warm-start stage topology mismatch.')
+            for block, expected in zip(stage.blocks, declared.blocks, strict=True):
+                if (block.name != expected.name or tuple(block.input_indices.tolist()) != expected.input_indices
+                        or block.output_dim != expected.n_concepts
+                        or tuple(v.name for v in block.block.variables) != tuple(v.name for v in expected.variables)
+                        or tuple(block.block.output_names) != expected.concept_names):
+                    raise ValueError('Deep warm-start block topology mismatch.')
+        if (backend.decision_layer.name != spec.decision_layer.name
+                or tuple(v.name for v in backend.decision_layer.variables) != tuple(v.name for v in spec.decision_layer.variables)
+                or tuple(backend.decision_layer.output_names) != spec.decision_layer.output_names):
+            raise ValueError('Deep warm-start decision topology mismatch.')
+        return model
     spec = ShallowModelSpec.from_dict(run.model_spec)
     if (backend.input_dim != spec.input_dim or spec.input_dim != len(run.feature_columns)
             or backend.decision_input_mode != 'final_only' or len(backend.stages) != 1
@@ -445,8 +541,17 @@ def predict_expert_matrix(
     ], dtype=np.float64))
     if not np.isfinite(matrix).all() or (np.abs(matrix) > np.finfo(np.float32).max).any():
         raise ValueError("The normalized input is outside the supported numeric range.")
-    replay = run.model_copy(update={"model_artifact_sha256": digest})
-    base = tuple(float(value) for value in predict_persisted_run(root, replay, matrix).prediction)
+    if not _manual_edit_supported(run):
+        # The original adapter is bound to the original trained_config. Use the
+        # verified selected revision directly rather than pretending it is that run.
+        model = _load_empty_bounds_model(root, run, digest)
+        values = np.asarray(model.predict(matrix), dtype=float).reshape(-1)
+        if values.size != len(rows) or not np.isfinite(values).all():
+            raise ValueError('Native revision returned invalid predictions.')
+        base = tuple(float(value) for value in values)
+    else:
+        replay = run.model_copy(update={"model_artifact_sha256": digest})
+        base = tuple(float(value) for value in predict_persisted_run(root, replay, matrix).prediction)
     projected = tuple(
         _project_prediction(value, revision.rules if revision else (), inputs)
         for value, inputs in zip(base, rows, strict=True)
@@ -502,7 +607,8 @@ def fine_tune_expert(
     split = original_numeric_split(root, run, split_identity)
     store = ArtifactStore(root)
 
-    exact_parent = schema_version == 2 or (revision is not None and revision.schema_version == 3)
+    extended = not _manual_edit_supported(run)
+    exact_parent = extended or schema_version == 2 or (revision is not None and revision.schema_version == 3)
     model = (_load_empty_bounds_model(root, run, input_sha) if exact_parent
              else _load_model(root, run, input_sha))
     trainer = FuzzyTrainer(model.backend_model, TrainingConfig(
@@ -528,18 +634,23 @@ def fine_tune_expert(
     _ensure_validation_policy_selection_open(root, run.dataset_fingerprint)
     with TemporaryDirectory(prefix="ruflex-expert-") as directory:
         bundle = Path(directory) / "model.pt"
+        native_metadata = _continuation_metadata(run) if extended else {}
+        if run.model_kind == 'deep_fuzzy_feature_learning':
+            from ruanfis.serialization import serialize_model_config
+            native_metadata['model_spec'] = _deep_revision_spec(run, serialize_model_config(model.backend_model))
         model.save_bundle(bundle, metadata={
             "source_run_id": str(run.run_id),
             "parent_revision_id": str(revision_id) if revision_id is not None else None,
             "split_identity": split_identity,
             "expert_rules": [rule.model_dump(mode="json") for rule in rules],
+            **native_metadata,
             **({"revision_schema_version": schema_version, "input_model_sha256": input_sha} if exact_parent else {}),
             "fine_tuning_config": {"epochs": epochs, **config.model_dump(mode="json")},
         })
         artifact = store.ingest_file(bundle, metadata=ArtifactMetadata(
             media_type="application/x-pytorch-model",
             source_kind="generated",
-            original_name="expert-flat-neuro-fuzzy.pt",
+            original_name="expert-deep-neuro-fuzzy.pt" if run.model_kind == 'deep_fuzzy_feature_learning' else "expert-flat-neuro-fuzzy.pt",
             parent_artifacts=[input_sha, run.preprocessing_artifact_sha256],
             producer={"component": "ruflex.application.strict_expert_rules", "version": "1"},
         ))

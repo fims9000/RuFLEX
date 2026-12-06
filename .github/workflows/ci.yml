@@ -114,6 +114,7 @@ jobs:
           e2e/practice-project-full-route.spec.ts e2e/model-choice-navigation.spec.ts
           e2e/data-next-step.spec.ts e2e/release-russian-stability.spec.ts
           e2e/native-initialization-demo.spec.ts
+          e2e/native-continuation.spec.ts
           --reporter=line --output=test-results-ru
       - if: always()
         uses: actions/upload-artifact@v4

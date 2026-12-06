@@ -155,7 +155,7 @@ def fit_deep(request: FitRequest) -> FitResult:
         model_spec=model_spec, training_summary=history, trajectory=history["history"], validation_raw_predictions=raw.tolist())
 
 
-def load_deep(request: PredictionRequest):
+def load_deep(request: PredictionRequest, *, generator=None, require_exact_parameters: bool = False):
     """Replay only the exact persisted, locally produced artifact (no refit)."""
     try:
         payload = torch.load(BytesIO(request.artifact), map_location="cpu", weights_only=True)
@@ -173,8 +173,17 @@ def load_deep(request: PredictionRequest):
         or spec.get("fit_binding") != {key: meta.get(key) for key in ("split_identity", "split_seed", "training_seed", "preprocessing_identity")}):
         raise RuntimeIncompatibleError("Deep artifact does not match frozen topology, feature order or preprocessing.")
     try:
-        backend = deserialize_model_config(payload["config"])
-        backend.load_state_dict(payload["state_dict"], strict=True)
+        backend = deserialize_model_config(payload["config"], generator=generator)
+        state = payload["state_dict"]
+        if require_exact_parameters:
+            expected = backend.state_dict()
+            if state.keys() != expected.keys() or any(not isinstance(state[k], torch.Tensor)
+                    or state[k].layout != torch.strided or state[k].dtype != v.dtype or state[k].shape != v.shape
+                    or not torch.isfinite(state[k]).all().item() for k, v in expected.items()):
+                raise ValueError('Deep checkpoint has incompatible or non-finite tensor state.')
+        backend.load_state_dict(state, strict=True)
+        if require_exact_parameters and serialize_model_config(backend) != payload['config']:
+            raise ValueError('Deep checkpoint config disagrees with its stored tensors.')
     except Exception as error:
         raise RuntimeIncompatibleError("Deep artifact weights and trained topology are incompatible.") from error
     backend.eval()

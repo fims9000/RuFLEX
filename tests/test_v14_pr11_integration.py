@@ -15,7 +15,10 @@ def test_gaussian_expert_and_sigmoid_inspection_coexist(original):
     run_url = f"/api/projects/{sid}/training/runs/{sigmoid['run_id']}"
     assert checked(client.get(run_url+'/fnf'), 200)['membership_kind'] == 'sigmoid'
     response = client.get(f"/api/projects/{sid}/training/{sigmoid['run_id']}/expert-rules")
-    assert response.status_code == 422 and 'Gaussian' in response.json()['detail']
+    assert response.status_code == 200 and response.json() == {'revisions': [], 'predictions': []}
+    edit = client.post(f"/api/projects/{sid}/training/{sigmoid['run_id']}/expert-rules/native-parameters/spec",
+                       json={'revision_id': None})
+    assert edit.status_code == 422 and 'Gaussian' in edit.json()['detail']
     assert load_training_run(root, UUID(gaussian['run_id'])).model_artifact_sha256 == gaussian['model_artifact_sha256']
     assert client.get(expert_url).status_code == 200
     assert checked(client.get(f'/api/projects/{sid}/integrity'), 200)['status'] == 'PASS'

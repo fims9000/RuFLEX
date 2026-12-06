@@ -104,7 +104,8 @@ def sigmoid_product_fields(model, *, fit_binding: dict[str, Any]) -> dict[str, A
             "fit_binding": dict(fit_binding)}
 
 
-def load_product_flat_model(path, model_spec: dict, *, preprocessing_identity=None, task=None, feature_names=None):
+def load_product_flat_model(path, model_spec: dict, *, preprocessing_identity=None, task=None, feature_names=None,
+                            generator=None):
     """One checked product loader for prediction, gradient XAI and inspection.
 
     Old Gaussian specs/bundles have no new fields and keep their old replay
@@ -116,7 +117,7 @@ def load_product_flat_model(path, model_spec: dict, *, preprocessing_identity=No
     from ruflex.models.specs import ShallowModelSpec
     spec = ShallowModelSpec.from_dict(model_spec)
     model = FlatNeuroFuzzyModel(spec)
-    bundle = load_model_bundle(path, map_location="cpu")
+    bundle = load_model_bundle(path, map_location="cpu", generator=generator)
     kind = validate_membership_kind(model_spec.get("membership_kind", "gaussian"))
     native_sigmoid = "sigmoid_schema_version" in bundle.config
     if kind == "sigmoid" or spec_has_sigmoid(spec) or native_sigmoid:

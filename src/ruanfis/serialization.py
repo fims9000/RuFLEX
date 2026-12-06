@@ -300,10 +300,11 @@ def save_model_bundle(
     torch.save(bundle, Path(path))
 
 
-def load_model_bundle(path: str | Path, map_location: str | torch.device | None = None) -> LoadedModelBundle:
+def load_model_bundle(path: str | Path, map_location: str | torch.device | None = None, *,
+                      generator: torch.Generator | None = None) -> LoadedModelBundle:
     payload = torch.load(Path(path), map_location=map_location, weights_only=True)
     config = payload["config"]
-    model = deserialize_model_config(config)
+    model = deserialize_model_config(config, generator=generator)
     if "sigmoid_schema_version" in config:
         state = payload["state_dict"]
         _validate_sigmoid_state(model, state)

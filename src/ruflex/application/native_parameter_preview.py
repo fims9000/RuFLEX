@@ -69,6 +69,8 @@ def _selection(root, run_id, revision_id):
             raise FileNotFoundError('Missing native project storage.')
     _local(root, root / 'runs' / f'{run_id}.json')
     run = _source(root, run_id)
+    if run.model_kind != 'flat_neuro_fuzzy' or run.model_spec.get('membership_kind', 'gaussian') != 'gaussian':
+        raise ValueError('Manual parameter edits require Gaussian FlatNeuroFuzzy membership.')
     store = ArtifactStore(root)
     _local(root, store.index_path)
     generator = torch.Generator(device='cpu')  # Restoring disposable modules must not advance training RNG.
