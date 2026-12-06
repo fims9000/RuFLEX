@@ -64,3 +64,40 @@ test("dark Studio keeps the project entry readable", async ({ page }) => {
   await assertBaseline(page, "Dark project entry");
   await expect(page.getByLabel("Project path")).toBeVisible();
 });
+
+test("project action palette changes atomically in both theme directions", async ({ page }) => {
+  await page.setViewportSize({ width: 920, height: 720 });
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-ruflex-theme", "light");
+  await expect(page.getByRole("button", { name: "Create project", exact: true })).toBeVisible();
+  for (const [theme, foreground, background] of [
+    ["dark", "rgb(233, 243, 237)", "rgb(55, 88, 73)"],
+    ["light", "rgb(33, 73, 60)", "rgb(191, 232, 213)"],
+  ] as const) {
+    const actual = await page.getByLabel("Toggle theme").evaluate((toggle, nextTheme) => {
+      const primary = document.querySelector<HTMLElement>(".project-action.primary");
+      if (!primary || !(toggle instanceof HTMLButtonElement)) {
+        throw new Error("Missing project entry or theme toggle");
+      }
+      const root = document.documentElement;
+      const read = () => {
+        const style = getComputedStyle(primary);
+        return { foreground: style.color, background: style.backgroundColor };
+      };
+      // Force the previous palette to be computed before switching.
+      // Observe the very first theme mutation, not a delayed settled frame.
+      read();
+      return new Promise<ReturnType<typeof read>>((resolve) => {
+        const observer = new MutationObserver(() => {
+          if (root.dataset.ruflexTheme !== nextTheme) return;
+          observer.disconnect();
+          resolve(read());
+        });
+        observer.observe(root, { attributes: true, attributeFilter: ["data-ruflex-theme"] });
+        toggle.click();
+      });
+    }, theme);
+    expect(actual, `Atomic palette: ${theme}`).toEqual({ foreground, background });
+    await expect(page.locator(`.g-root_theme_${theme}`)).toBeVisible();
+  }
+});
