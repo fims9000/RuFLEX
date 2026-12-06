@@ -184,12 +184,11 @@ jobs:
         run: |
           mkdir -p release
           git archive --format=tar.gz --prefix=RuFLEX_Linux/ --output=release/RuFLEX-V1.4-Alpha-linux-x64.tar.gz HEAD
-          cd release
-          sha256sum RuFLEX-V1.4-Alpha-linux-x64.tar.gz > SHA256SUMS
-          sha256sum --check SHA256SUMS
-          printf '%s\n' "$GITHUB_SHA" > SOURCE_COMMIT
+          # Keep git archive at repository root; inside release/ it archives only that subtree.
+          (cd release && sha256sum RuFLEX-V1.4-Alpha-linux-x64.tar.gz > SHA256SUMS && sha256sum --strict --check SHA256SUMS)
+          printf '%s\n' "$GITHUB_SHA" > release/SOURCE_COMMIT
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          gzip -dc RuFLEX-V1.4-Alpha-linux-x64.tar.gz > "$RUNNER_TEMP/alpha.tar"
+          gzip -dc release/RuFLEX-V1.4-Alpha-linux-x64.tar.gz > "$RUNNER_TEMP/alpha.tar"
           test "$(git get-tar-commit-id < "$RUNNER_TEMP/alpha.tar")" = "$GITHUB_SHA"
           git archive --format=tar --prefix=RuFLEX_Linux/ "$GITHUB_SHA" | cmp - "$RUNNER_TEMP/alpha.tar"
       - uses: actions/upload-artifact@v4
