@@ -15,7 +15,7 @@ from uuid import UUID
 
 import torch
 
-from ruanfis.memberships import GaussianMembership
+from ruanfis.memberships import GaussianMembership, SigmoidMembership
 from ruflex._paths import filesystem_path
 from ruflex.application.artifacts import ArtifactRecord, ArtifactRef, ArtifactStore
 from ruflex.application.expert_requests import ExpertRequestConflict
@@ -48,16 +48,24 @@ def _indexed_record(store, index, digest):
 
 
 def _check_frozen_axes(backend, spec):
-    feature = backend.stages[0].blocks[0].block
-    for layer, declared, labels in [(feature, spec['feature_block'], 'concept_names'),
-                                    (backend.decision_layer, spec['decision_layer'], 'output_names')]:
+    declared_blocks = ([spec['feature_block']] if 'feature_block' in spec else
+                       [block for stage in spec['stages'] for block in stage['blocks']])
+    actual_blocks = [connected.block for stage in backend.stages for connected in stage.blocks]
+    layers = [(layer, declared, 'concept_names')
+              for layer, declared in zip(actual_blocks, declared_blocks, strict=True)]
+    layers.append((backend.decision_layer, spec['decision_layer'], 'output_names'))
+    for layer, declared, labels in layers:
         if declared.get(labels) is not None and list(layer.output_names) != declared[labels]:
             raise ValueError('Имена координат не совпадают со спецификацией запуска.')
         for variable, expected in zip(layer.variables, declared['variables'], strict=True):
             membership = variable.membership
             m = expected['membership']
-            if (not isinstance(membership, GaussianMembership) or m['kind'] != 'gaussian'
-                    or list(variable.term_names) != m['term_names'] or membership.min_spread != m['min_spread']):
+            matches = (isinstance(membership, GaussianMembership) and m['kind'] == 'gaussian'
+                       and membership.min_spread == m['min_spread']) or (
+                       isinstance(membership, SigmoidMembership) and m['kind'] == 'sigmoid'
+                       and torch.equal(membership.working_range, torch.tensor(m['working_range'],
+                                                                          dtype=membership.working_range.dtype)))
+            if not matches or list(variable.term_names) != m['term_names']:
                 raise ValueError('Параметры функции принадлежности не совпадают со спецификацией запуска.')
 
 
@@ -69,8 +77,6 @@ def _selection(root, run_id, revision_id):
             raise FileNotFoundError('Missing native project storage.')
     _local(root, root / 'runs' / f'{run_id}.json')
     run = _source(root, run_id)
-    if run.model_kind != 'flat_neuro_fuzzy' or run.model_spec.get('membership_kind', 'gaussian') != 'gaussian':
-        raise ValueError('Manual parameter edits require Gaussian FlatNeuroFuzzy membership.')
     store = ArtifactStore(root)
     _local(root, store.index_path)
     generator = torch.Generator(device='cpu')  # Restoring disposable modules must not advance training RNG.
@@ -84,8 +90,11 @@ def _selection(root, run_id, revision_id):
             raise ValueError('Preprocessing artifact provenance mismatch.')
         _preprocessing(root, run)
         record = _indexed_record(store, index, run.model_artifact_sha256)
-        producers = [{'component': 'ruflex.application.training', 'version': '1'},
-                     {'component': 'ruflex.runtime', 'adapter': 'model_adapter:ruflex.builtin:native_flat_neuro_fuzzy:1'}]
+        flat = run.model_kind == 'flat_neuro_fuzzy'
+        adapter = 'native_flat_neuro_fuzzy' if flat else 'native_deep_fuzzy_feature_learning'
+        producers = [{'component': 'ruflex.runtime', 'adapter': f'model_adapter:ruflex.builtin:{adapter}:1'}]
+        if flat:
+            producers.insert(0, {'component': 'ruflex.application.training', 'version': '1'})
         if (record.source_kind != 'generated' or record.producer not in producers
                 or record.media_type != 'application/x-pytorch-model'
                 or record.parent_artifacts != [run.dataset_artifact_sha256, run.preprocessing_artifact_sha256]
@@ -96,11 +105,15 @@ def _selection(root, run_id, revision_id):
         if sha256(data).hexdigest() != record.sha256:
             raise ValueError('Original model bytes changed during inspection.')
         metadata = _native_weights(data).get('metadata')
-        expected = dict(producer=record.producer['component'], model_kind=run.model_kind, task=run.task,
-                        feature_columns=run.feature_columns, training_seed=run.training_seed if run.training_seed is not None else run.seed,
-                        split_seed=run.split_seed if run.split_seed is not None else run.split.seed)
-        if record.producer == producers[0]:
-            expected.update(target=run.target, seed=run.seed)
+        if flat:
+            expected = dict(producer=record.producer['component'], model_kind=run.model_kind, task=run.task,
+                            feature_columns=run.feature_columns, training_seed=run.training_seed if run.training_seed is not None else run.seed,
+                            split_seed=run.split_seed if run.split_seed is not None else run.split.seed)
+            if record.producer == producers[0]:
+                expected.update(target=run.target, seed=run.seed)
+        else:
+            expected = dict(format='ruflex.deep-nf/v1', adapter_version='1', task=run.task,
+                            feature_columns=run.feature_columns, **run.model_spec['fit_binding'])
         if not isinstance(metadata, dict) or any(metadata.get(k) != v for k, v in expected.items()):
             raise ValueError('Original checkpoint metadata differs from its training run.')
         original = _load_empty_bounds_model(root, run, record.sha256, generator=generator)
@@ -194,30 +207,37 @@ def _axis(kind, labels):
 
 def _allowlist(backend):
     slots = {}
-    feature = backend.stages[0].blocks[0].block
     decision = backend.decision_layer
-    for prefix, layer, space in [('stages.0.blocks.0.block', feature, 'model_inputs'),
-                                 ('decision_layer', decision, 'hidden_concepts')]:
+    blocks = [(f'stages.{i}.blocks.{j}.block', connected.block,
+               'model_inputs' if i == 0 else 'hidden_concepts')
+              for i, stage in enumerate(backend.stages) for j, connected in enumerate(stage.blocks)]
+    flat = len(backend.stages) == 1 and len(blocks) == 1 and backend.decision_input_mode == 'final_only'
+    decision_space = 'hidden_concepts' if flat else 'decision_inputs'
+    for prefix, layer, space in [*blocks, ('decision_layer', decision, decision_space)]:
         rule = _axis('rule', layer.rule_base.names)
         slots[prefix + '.rule_logits'] = _Tensor(layer.rule_logits, lambda l=layer: l.rule_probabilities,
                                                   'sigmoid', [rule], space)
         for i, variable in enumerate(layer.variables):
             m = variable.membership
-            if not isinstance(m, GaussianMembership):
-                raise ValueError('This editor supports Gaussian membership in native flat regression.')
             term = [_axis('term', [f'{variable.name} / {name}' for name in variable.term_names])]
             base = f'{prefix}.variables.{i}.membership.'
             slots[base+'centers'] = _Tensor(m.centers, lambda m=m: m.centers, 'identity', term, space)
-            slots[base+'raw_spreads'] = _Tensor(m.raw_spreads, lambda m=m: m.spreads, 'softplus_min_spread', term, space)
-    concepts = _axis('concept', feature.output_names)
+            if isinstance(m, GaussianMembership):
+                slots[base+'raw_spreads'] = _Tensor(m.raw_spreads, lambda m=m: m.spreads, 'softplus_min_spread', term, space)
+            elif isinstance(m, SigmoidMembership):
+                slots[base+'slopes'] = _Tensor(m.slopes, lambda m=m: m.slopes, 'identity', term, space)
+            else:
+                raise ValueError('Unsupported native membership family.')
+    for prefix, layer, _ in blocks:
+        slots[prefix+'.raw_consequents'] = _Tensor(layer.raw_consequents, lambda l=layer: l.consequents,
+            'sigmoid', [_axis('rule', layer.rule_base.names), _axis('concept', layer.output_names)], 'hidden_concepts')
+    inputs = _axis('concept' if flat else 'input', [variable.name for variable in decision.variables])
     outputs = _axis('output', decision.output_names)
-    slots['stages.0.blocks.0.block.raw_consequents'] = _Tensor(feature.raw_consequents, lambda: feature.consequents,
-        'sigmoid', [_axis('rule', feature.rule_base.names), concepts], 'hidden_concepts')
     decision_rules = _axis('rule', decision.rule_base.names)
     slots['decision_layer.rule_weights'] = _Tensor(decision.rule_weights, lambda: decision.rule_weights, 'identity',
-                                                  [decision_rules, concepts, outputs], 'hidden_concepts')
+                                                  [decision_rules, inputs, outputs], decision_space)
     slots['decision_layer.rule_bias'] = _Tensor(decision.rule_bias, lambda: decision.rule_bias, 'identity',
-                                               [decision_rules, outputs], 'hidden_concepts')
+                                               [decision_rules, outputs], decision_space)
     for slot in slots.values():
         if slot.raw.dtype != torch.float32 or list(slot.raw.shape) != [len(a['labels']) for a in slot.axes]:
             raise ValueError('Unsupported native tensor dtype or axes.')

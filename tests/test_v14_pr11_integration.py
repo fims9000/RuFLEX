@@ -18,7 +18,10 @@ def test_gaussian_expert_and_sigmoid_inspection_coexist(original):
     assert response.status_code == 200 and response.json() == {'revisions': [], 'predictions': []}
     edit = client.post(f"/api/projects/{sid}/training/{sigmoid['run_id']}/expert-rules/native-parameters/spec",
                        json={'revision_id': None})
-    assert edit.status_code == 422 and 'Gaussian' in edit.json()['detail']
+    catalog = checked(edit, 200)
+    assert catalog['binding']['parent_model_sha256'] == sigmoid['model_artifact_sha256']
+    assert any(tensor['key'].endswith('.slopes') for tensor in catalog['tensors'])
+    assert not any(tensor['key'].endswith('.raw_spreads') for tensor in catalog['tensors'])
     assert load_training_run(root, UUID(gaussian['run_id'])).model_artifact_sha256 == gaussian['model_artifact_sha256']
     assert client.get(expert_url).status_code == 200
     assert checked(client.get(f'/api/projects/{sid}/integrity'), 200)['status'] == 'PASS'

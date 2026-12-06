@@ -1,10 +1,11 @@
-"""Deterministic byte patch for the existing contiguous CPU FlatNeuroFuzzy checkpoint.
+"""Deterministic Gaussian byte patches and declarative native scalar overlays.
 
 The transport verifier treats data.pkl as opaque. No pickle reader, torch loader,
 imported object or user path is used. The local verifier independently compares
 the full named state of a trusted restored checkpoint against the S01 calculation.
 """
 import io
+import json
 from hashlib import sha256
 from math import prod
 import re
@@ -84,3 +85,33 @@ def edited_checkpoint(parent: bytes, spec: dict, audit: NativeEditAudit) -> byte
         return output.getvalue()
     except (KeyError, TypeError, IndexError, zipfile.BadZipFile) as error:
         raise ValueError('Invalid native edit storage layout.') from error
+
+
+# V2 preserves the original checkpoint container and its own integrity fields.
+# The immutable model version is a declarative, content-addressed overlay,
+# not a PyTorch bundle. The local loader restores only verified parent weights.
+OVERLAY_FORMAT = 'ruflex.native-scalar-overlay/v1'
+OVERLAY_MEDIA_TYPE = 'application/vnd.ruflex.native-scalar-overlay+json'
+OVERLAY_PRODUCER = 'ruflex.studio.native_parameter_edit/v2'
+
+
+def native_edit_bytes(parent: bytes, spec: dict, audit: NativeEditAudit) -> bytes:
+    if audit.producer != OVERLAY_PRODUCER:
+        return edited_checkpoint(parent, spec, audit)
+    if sha256(parent).hexdigest() != audit.binding.parent_model_sha256:
+        raise ValueError('Native overlay parent hash mismatch.')
+    return canonical_bytes({'format': OVERLAY_FORMAT, 'audit': audit.model_dump(mode='json')})
+
+
+def read_overlay(data: bytes) -> NativeEditAudit:
+    if len(data) > 256 * 1024:
+        raise ValueError('Native overlay exceeds its size limit.')
+    try:
+        obj = json.loads(data)
+        audit = NativeEditAudit.model_validate(obj['audit'])
+        if (obj.get('format') != OVERLAY_FORMAT or audit.producer != OVERLAY_PRODUCER
+                or data != canonical_bytes({'format': OVERLAY_FORMAT, 'audit': audit.model_dump(mode='json')})):
+            raise ValueError('Noncanonical native overlay.')
+        return audit
+    except (KeyError, TypeError, RecursionError, UnicodeError) as error:
+        raise ValueError('Invalid native scalar overlay.') from error

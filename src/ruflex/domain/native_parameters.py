@@ -53,7 +53,7 @@ class SavedScalarEdit(NativeScalarEdit):
 class NativeEditAudit(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
     request_id: UUID
-    producer: Literal['ruflex.studio.native_parameter_edit/v1']
+    producer: Literal['ruflex.studio.native_parameter_edit/v1', 'ruflex.studio.native_parameter_edit/v2']
     binding: NativeBinding
     split_identity: Digest
     payload_sha256: Digest

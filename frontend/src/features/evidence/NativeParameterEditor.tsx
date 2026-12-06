@@ -41,10 +41,11 @@ function sameBinding(a: NativeBinding, b: NativeBinding) {
 }
 const axisNames: Record<string, string> = {
   rule: ui("rule", "правило"), term: ui("term", "терм"), concept: ui("concept", "скрытое понятие"),
-  output: ui("output", "выход"),
+  output: ui("output", "выход"), input: ui("decision input", "вход решающего слоя"),
 };
 const parameterMeanings: Record<string, string> = {
-  centers: ui("Gaussian term center", "Центр гауссова терма"),
+  centers: ui("Membership term center", "Центр терма"),
+  slopes: ui("Signed sigmoid slope", "Наклон сигмоиды со знаком"),
   raw_spreads: ui("Gaussian term spread", "Ширина гауссова терма"),
   rule_logits: ui("Rule gate logit", "Логит включения правила"),
   raw_consequents: ui("Hidden rule consequent", "Заключение правила для скрытого понятия"),
@@ -65,7 +66,7 @@ function validSpec(s: NativeParameterSpec, p: Selection) {
     b.parent_model_sha256 === p.modelSha && b.preprocessing_sha256 === p.preprocessingSha &&
     digest(b.structure_sha256) && digest(b.bounds_sha256) && Array.isArray(s.bounds) && s.tensors.length > 0 &&
     new Set(s.tensors.map(t => t.key)).size === s.tensors.length && s.tensors.every(t =>
-      ["model_inputs", "hidden_concepts"].includes(t.coordinate_space) && Object.hasOwn(transforms, t.transform) &&
+      ["model_inputs", "hidden_concepts", "decision_inputs"].includes(t.coordinate_space) && Object.hasOwn(transforms, t.transform) &&
       t.axes.every(a => Object.hasOwn(axisNames, a.kind) && a.labels.every(x => typeof x === "string")) &&
       t.dtype === "torch.float32" && t.axes.length === t.shape.length && t.shape.length > 0 &&
       t.shape.every((n, i) => Number.isInteger(n) && n > 0 && t.axes[i].labels.length === n) &&
@@ -89,7 +90,7 @@ function validPreview(p: NativePreview, s: NativeParameterSpec, edits: NativeEdi
 export function matchesNativeCommit(revision: ExpertRevision, draft: NativeDraft, preview: NativePreview, id: string) {
   const a = revision.audit;
   return revision.schema_version === 3 && revision.kind === "native_parameter_edit" && a?.request_id === id &&
-    a.producer === "ruflex.studio.native_parameter_edit/v1" && sameBinding(a.binding, draft.binding) &&
+    ["ruflex.studio.native_parameter_edit/v1", "ruflex.studio.native_parameter_edit/v2"].includes(a.producer) && sameBinding(a.binding, draft.binding) &&
     revision.source_run_id === draft.binding.source_run_id && revision.parent_revision_id === draft.binding.revision_id &&
     revision.preprocessing_sha256 === draft.binding.preprocessing_sha256 && revision.split_identity === a.split_identity &&
     digest(revision.model_sha256) && revision.model_sha256 !== draft.binding.parent_model_sha256 &&
@@ -190,6 +191,8 @@ function Editor(p: Selection) {
         }}>{spec.tensors.map((t,i) => <option key={t.key} value={i}>{t.key}</option>)}</select></label>
       <p>{nativeParameterLabel(tensor.key)} · {tensor.dtype} [{tensor.shape.join(", ")}] · {tensor.coordinate_space === "model_inputs"
         ? ui("Preprocessed feature coordinates", "Координаты признаков после предобработки") + " (" + spec.normalization_mode + ")"
+        : tensor.coordinate_space === "decision_inputs"
+        ? ui("Decision layer inputs (transformed features and/or hidden concepts)", "Входы решающего слоя (преобразованные признаки и/или скрытые понятия)")
         : ui("Hidden concept coordinates", "Координаты скрытых понятий")}</p>
       <label>{ui("Scalar coordinate", "Координата скаляра")}
         <select data-ruflex-action="native_edit.index" value={cellIdx} onChange={e => {invalidate(); setCell(Number(e.target.value)); setText("");}}>

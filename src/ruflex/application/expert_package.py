@@ -160,10 +160,10 @@ def verify_expert_package(data: bytes) -> dict:
         revision = revisions[current_id]
         _check_parent(run, revision, revisions.get(revision.parent_revision_id))
         if revision.schema_version == 3:
-            from ruflex.application.native_edit_checkpoint import edited_checkpoint
+            from ruflex.application.native_edit_checkpoint import native_edit_bytes
             before = payloads.get('blobs/' + revision.audit.binding.parent_model_sha256)
             after = payloads.get('blobs/' + revision.model_sha256)
-            if before is None or after is None or edited_checkpoint(before, run.model_spec, revision.audit) != after:
+            if before is None or after is None or native_edit_bytes(before, run.model_spec, revision.audit) != after:
                 raise ValueError('Packaged native edit differs from the declared scalar changes.')
         required.add(revision.model_sha256)
         current_id = revision.parent_revision_id
@@ -174,8 +174,13 @@ def verify_expert_package(data: bytes) -> dict:
         or preprocessing.get('dataset_fingerprint') != run.dataset_fingerprint
         or preprocessing.get('dataset_artifact_sha256') != run.dataset_artifact_sha256):
         raise ValueError('Expert package preprocessing does not match the source run.')
+    from ruflex.application.native_edit_checkpoint import OVERLAY_PRODUCER
+    has_overlay = any(revision.audit and revision.audit.producer == OVERLAY_PRODUCER for revision in revisions.values())
+    scope = 'Transport checksums and declarative provenance only. '
+    if has_overlay:
+        scope += 'Native overlays are checked as canonical declarations; their tensor replay requires the verified local parent. '
     return {'valid': True, 'integrity_verified': True, 'authenticity_verified': False,
             'sha256': _sha(data), 'source_run_id': str(run.run_id),
             'revision_id': str(selected), 'revisions': len(revisions), 'artifacts': len(required),
             'training_data_included': False, 'fine_tuning_available': False,
-            'scope': 'Transport checksums and declarative provenance only. Model bytes were not executed; no import is provided.'}
+            'scope': scope + 'Model bytes were not executed; no import is provided.'}

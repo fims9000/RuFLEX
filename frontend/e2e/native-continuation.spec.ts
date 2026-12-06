@@ -3,8 +3,8 @@ import { expect, test } from "@playwright/test";
 const ru = process.env.VITE_RUFLEX_UI_LANG === "ru";
 const l = (english: string, russian: string) => ru ? russian : english;
 
-for (const family of ["sigmoid", "deep"] as const) {
-  test(`${family} regression: separate native continuation, inference, and reopen`, async ({ page }, info) => {
+for (const family of ["sigmoid", "deep"] as const) for (const editFirst of [false, true]) {
+  test(`${family} regression: ${editFirst ? "edit then continue" : "continue original"}, inference, and reopen`, async ({ page }, info) => {
     test.setTimeout(120_000);
     const api = "http://127.0.0.1:8010/api/projects";
     const path = info.outputPath(`${family}-continuation`);
@@ -58,23 +58,57 @@ for (const family of ["sigmoid", "deep"] as const) {
     const panel = page.getByTestId("strict-expert-rules");
     const revisions = panel.getByLabel(l("Model revision", "Версия модели"));
     await expect(panel.getByTestId("native-continuation-scope")).toBeVisible();
-    await expect(panel.getByTestId("native-parameter-editor")).toHaveCount(0);
     await expect(revisions.locator("option")).toHaveCount(1);
+    // Exercise the real exact scalar editor before continuing from the edited model.
+    const editor = panel.getByTestId("native-parameter-editor");
+    const native = (name: string) => editor.locator(`[data-ruflex-action="native_edit.${name}"]`);
+    await expect(editor).toHaveCount(1);
+    let edit: any = null;
+    if (editFirst) {
+      await native("open").click();
+      const key = family === "sigmoid" ? "stages.0.blocks.0.block.variables.0.membership.slopes"
+        : "stages.1.blocks.0.block.variables.0.membership.raw_spreads";
+      await expect(native("tensor").locator("option").filter({hasText:key})).toHaveCount(1);
+      await native("tensor").selectOption((await native("tensor").locator("option").filter({hasText:key}).getAttribute("value"))!);
+      await native("value").fill("-0.125");
+      await native("add").click();
+      const previewed = page.waitForResponse(r => r.url().endsWith("/native-parameters/preview") && r.request().method() === "POST");
+      await native("preview").click();
+      const previewResponse = await previewed;
+      expect(previewResponse.ok(), await previewResponse.text()).toBe(true);
+      const preview = await previewResponse.json();
+      expect(preview.changes[0].raw_after.bits).toBe("be000000");
+      const committed = page.waitForResponse(r => r.url().endsWith("/native-parameters/commit") && r.request().method() === "POST");
+      await expect(native("commit")).toBeEnabled();
+      await native("commit").click();
+      const editResponse = await committed;
+      expect(editResponse.status(), await editResponse.text()).toBe(201);
+      edit = await editResponse.json();
+      expect(edit.audit.producer).toBe("ruflex.studio.native_parameter_edit/v2");
+      await expect(panel.getByTestId("native-saved-notice")).toBeVisible();
+      await expect(revisions.locator("option")).toHaveCount(2);
+      await revisions.selectOption(edit.revision_id);
+    }
     await panel.locator('[data-ruflex-action="expert_rules.fine_tune_epochs"]').fill("2");
     const start = panel.locator('[data-ruflex-action="expert_rules.fine_tune"]');
     const started = page.waitForResponse(r => r.url().endsWith(`/training/${run.run_id}/expert-rules/jobs`) && r.request().method() === "POST");
     await start.click();
-    expect((await started).status()).toBe(201);
-    await expect(revisions.locator("option")).toHaveCount(2, { timeout: 45_000 });
+    const jobResponse = await started;
+    expect(jobResponse.status()).toBe(201);
+    expect(jobResponse.request().postDataJSON().revision_id).toBe(edit?.revision_id ?? null);
+    await expect(revisions.locator("option")).toHaveCount(editFirst ? 3 : 2, { timeout: 45_000 });
     const child = await revisions.inputValue();
     expect(child).not.toBe("");
+    if (edit) expect(child).not.toBe(edit.revision_id);
     const verify = async () => {
       const url = `${api}/${sid}/training/${run.run_id}/expert-rules`;
       const history = await (await page.request.get(url)).json();
-      expect(history.revisions).toHaveLength(1);
+      expect(history.revisions).toHaveLength(editFirst ? 2 : 1);
       expect(history.revisions[0].revision_id).toBe(child);
+      expect(history.revisions[0].parent_revision_id).toBe(edit?.revision_id ?? null);
       expect(history.revisions[0].source_model_sha256).toBe(run.model_artifact_sha256);
-      expect(history.revisions[0].model_sha256).not.toBe(run.model_artifact_sha256);
+      expect(history.revisions[0].model_sha256).not.toBe(edit?.model_sha256 ?? run.model_artifact_sha256);
+      if (edit) expect(history.revisions[1]).toEqual(edit);
       return history.revisions[0].model_sha256 as string;
     };
     const digest = await verify();

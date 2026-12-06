@@ -8,10 +8,12 @@ import torch
 from ruflex._paths import display_path, filesystem_path
 from ruflex.application.artifacts import ArtifactMetadata, ArtifactRef, ArtifactStore
 from ruflex.application.expert_requests import ExpertRequestConflict, _database, execute_expert_request
-from ruflex.application.native_edit_checkpoint import edited_checkpoint
+from ruflex.application.native_edit_checkpoint import (native_edit_bytes, read_overlay,
+    OVERLAY_MEDIA_TYPE, OVERLAY_PRODUCER)
 from ruflex.application.native_parameter_preview import _indexed_record, _local, _selection, apply_scalar_edits
 from ruflex.application.native_rule_inspection import _structure_hash
-from ruflex.application.strict_expert_rules import _check_parent, _load_empty_bounds_model, _root, _save_revision, _source
+from ruflex.application.strict_expert_rules import (_check_parent, _legacy_gaussian_checkpoint, _load_empty_bounds_model,
+    _load_model, _read_revision, _root, _save_revision, _source)
 from ruflex.application.training import _ensure_validation_policy_selection_open
 from ruflex.domain.native_parameters import NativeEditAudit, NativePreviewRequest, payload_hash
 from ruflex.domain.strict_expert_rules import ExpertModelRevision
@@ -20,8 +22,11 @@ PRODUCER = {'component': 'ruflex.studio.native_parameter_edit', 'version': '1'}
 
 
 def _metadata(audit):
-    return ArtifactMetadata(media_type='application/x-pytorch-model', source_kind='generated',
-                            original_name='native-parameter-edit.pt', producer=PRODUCER,
+    overlay = audit.producer == OVERLAY_PRODUCER
+    return ArtifactMetadata(media_type=OVERLAY_MEDIA_TYPE if overlay else 'application/x-pytorch-model',
+                            source_kind='generated',
+                            original_name='native-parameter-overlay.json' if overlay else 'native-parameter-edit.pt',
+                            producer={**PRODUCER, 'version': '2'} if overlay else PRODUCER,
                             parent_artifacts=[audit.binding.parent_model_sha256, audit.binding.preprocessing_sha256])
 
 
@@ -60,6 +65,56 @@ def _receipt(root, rev):
         raise ValueError('Native edit differs from its completed receipt.')
 
 
+def restore_overlay(root, run, digest, *, generator=None):
+    """Restore a local v2 model version without rewriting its ancestor checkpoint.
+
+    Callers verify the revision/request chain separately. Every overlay is bound
+    to the exact run, revision parent, original split and preprocessing. A bounded
+    iterative traversal avoids recursive or cyclic model-artifact references.
+    """
+    store = ArtifactStore(root)
+    index = store.index_snapshot()
+    chain, seen = [], set()
+    current = digest
+    while True:
+        if current in seen or len(chain) >= 128:
+            raise ValueError('Cyclic or excessively deep native overlay chain.')
+        seen.add(current)
+        record = _indexed_record(store, index, current)
+        if record.media_type != OVERLAY_MEDIA_TYPE:
+            if record.producer == {**PRODUCER, 'version': '2'}:
+                raise ValueError('Native overlay artifact media type mismatch.')
+            if current != run.model_artifact_sha256 and record.producer != {
+                    'component': 'ruflex.application.strict_expert_rules', 'version': '1'}:
+                raise ValueError('Native overlay has an unsupported checkpoint ancestor.')
+            break
+        with store.open(ArtifactRef(sha256=current)) as source:
+            data = source.read(256 * 1024 + 1)
+        if sha256(data).hexdigest() != current:
+            raise ValueError('Native overlay bytes changed during inspection.')
+        audit = read_overlay(data)
+        if any(getattr(record, key) != value for key, value in _metadata(audit).model_dump().items()):
+            raise ValueError('Native overlay artifact provenance mismatch.')
+        binding = audit.binding
+        if (binding.source_run_id != run.run_id or binding.preprocessing_sha256 != run.preprocessing_artifact_sha256
+                or audit.split_identity != run.split.split_identity):
+            raise ValueError('Native overlay belongs to a different training run.')
+        parent = _read_revision(root, run, binding.revision_id) if binding.revision_id else None
+        if (binding.parent_model_sha256 != (parent.model_sha256 if parent else run.model_artifact_sha256)
+                or binding.bounds_sha256 != payload_hash([rule.model_dump(mode='json') for rule in parent.rules] if parent else [])):
+            raise ValueError('Native overlay parent revision or bounds mismatch.')
+        chain.append(audit)
+        current = binding.parent_model_sha256
+    model = _load_model(root, run, current, require_exact_parameters=True,
+                        generator=generator if generator is not None else torch.Generator(device='cpu'))
+    backend = model.backend_model
+    for audit in reversed(chain):
+        if (_structure_hash(backend) != audit.binding.structure_sha256
+                or _saved_rows(backend, audit.draft()) != [edit.model_dump() for edit in audit.edits]):
+            raise ValueError('Native overlay does not match its verified ancestor weights.')
+    return model
+
+
 def verify_edit(root, run, revision, parent, backend, index):
     """Parent is already verified, root first. No model from a foreign record is opened."""
     audit = revision.audit
@@ -74,7 +129,7 @@ def verify_edit(root, run, revision, parent, backend, index):
             or _saved_rows(backend, audit.draft()) != [e.model_dump() for e in audit.edits]):
         raise ValueError('Native edit audit differs from its frozen parent.')
     with store.open(ArtifactRef(sha256=audit.binding.parent_model_sha256)) as src:
-        rebuilt = edited_checkpoint(src.read(), run.model_spec, audit)
+        rebuilt = native_edit_bytes(src.read(), run.model_spec, audit)
     if sha256(rebuilt).hexdigest() != revision.model_sha256:
         raise ValueError('Native edit blob is not the exact declared tensor patch.')
     actual = _load_empty_bounds_model(root, run, revision.model_sha256, generator=torch.Generator()).backend_model
@@ -98,11 +153,12 @@ def commit_parameters(root, run_id, request):
         if binding != draft.binding:
             raise ExpertRequestConflict('Привязка черновика устарела.')
         rows = _saved_rows(backend, draft)
-        audit = NativeEditAudit(request_id=request.request_id, producer='ruflex.studio.native_parameter_edit/v1',
+        audit = NativeEditAudit(request_id=request.request_id, producer=('ruflex.studio.native_parameter_edit/v1'
+            if _legacy_gaussian_checkpoint(run) else OVERLAY_PRODUCER),
             binding=binding, split_identity=run.split.split_identity, payload_sha256=payload_hash(payload), edits=rows)
         store = ArtifactStore(root)
         with store.open(ArtifactRef(sha256=binding.parent_model_sha256)) as src:
-            data = edited_checkpoint(src.read(), run.model_spec, audit)
+            data = native_edit_bytes(src.read(), run.model_spec, audit)
         candidate = sha256(data).hexdigest()
         _local(root, store._blob(candidate))
         _local(root, store._record(candidate))

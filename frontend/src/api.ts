@@ -331,7 +331,7 @@ export type NativeBinding = {source_run_id: string; revision_id: string | null; 
   structure_sha256: string; preprocessing_sha256: string; bounds_sha256: string};
 export type NativeParameterTensor = {
   key: string; dtype: "torch.float32"; shape: number[]; axes: {kind: string; labels: string[]}[];
-  coordinate_space: "model_inputs" | "hidden_concepts"; transform: "identity" | "sigmoid" | "softplus_min_spread";
+  coordinate_space: "model_inputs" | "hidden_concepts" | "decision_inputs"; transform: "identity" | "sigmoid" | "softplus_min_spread";
   values: {index: number[]; raw: NativeScalar; effective: NativeScalar}[];
 };
 export type NativeParameterSpec = {schema_version: 1; binding: NativeBinding; bounds: ExpertRule[];

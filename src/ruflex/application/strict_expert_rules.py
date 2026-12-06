@@ -41,7 +41,7 @@ def _root(root: Path, run_id: UUID) -> Path:
     return filesystem_path(root) / "analyses" / "strict-expert-rules" / str(run_id)
 
 
-def _manual_edit_supported(run: TrainingRun) -> bool:
+def _legacy_gaussian_checkpoint(run: TrainingRun) -> bool:
     return run.model_kind == 'flat_neuro_fuzzy' and run.model_spec.get('membership_kind', 'gaussian') == 'gaussian'
 
 
@@ -139,8 +139,11 @@ def _check_parent(
     if revision.parent_revision_id is not None and (parent is None or parent.created_at >= revision.created_at):
         raise ValueError("Expert revision parent is missing or inconsistent.")
     if revision.schema_version == 3:
-        if not _manual_edit_supported(run):
-            raise ValueError("Manual parameter edits require Gaussian FlatNeuroFuzzy membership.")
+        from ruflex.application.native_edit_checkpoint import OVERLAY_PRODUCER
+        expected_producer = ('ruflex.studio.native_parameter_edit/v1' if _legacy_gaussian_checkpoint(run)
+                             else OVERLAY_PRODUCER)
+        if revision.audit.producer != expected_producer:
+            raise ValueError('Native parameter edit representation does not match the model family.')
         if (revision.audit.binding.parent_model_sha256 != (parent.model_sha256 if parent else run.model_artifact_sha256)
                 or revision.rules != (parent.rules if parent else ())):
             raise ValueError('Native edit changed its parent binding or inherited bounds.')
@@ -250,7 +253,7 @@ def _verify_fine_tune_artifact(root: Path, run: TrainingRun, child: ExpertModelR
     expected = {'source_run_id': str(run.run_id), 'parent_revision_id': str(parent.revision_id) if parent else None,
                 'split_identity': run.split.split_identity,
                 'expert_rules': [rule.model_dump(mode='json') for rule in rules]}
-    extended = not _manual_edit_supported(run)
+    extended = not _legacy_gaussian_checkpoint(run)
     if extended:
         expected.update(_continuation_metadata(run))
     if extended or child.schema_version == 2 or (parent and parent.schema_version == 3):
@@ -302,7 +305,7 @@ def expert_history(root: Path, run_id: UUID) -> dict:
     verification = ArtifactStore(root).verify(ArtifactRef(sha256=run.model_artifact_sha256))
     if not verification.valid:
         raise ValueError(verification.message)
-    if not _manual_edit_supported(run):
+    if not _legacy_gaussian_checkpoint(run):
         _load_empty_bounds_model(root, run, run.model_artifact_sha256)
     path = _root(root, run_id)
     revisions = {
@@ -355,7 +358,7 @@ def save_expert_bounds(
     verification = ArtifactStore(root).verify(ArtifactRef(sha256=digest))
     if not verification.valid:
         raise ValueError(verification.message)
-    if not _manual_edit_supported(run):
+    if not _legacy_gaussian_checkpoint(run):
         _load_empty_bounds_model(root, run, digest)
     return _save_revision(root, ExpertModelRevision(
         revision_id=output_id or uuid4(),
@@ -383,6 +386,13 @@ def _deep_revision_spec(run: TrainingRun, config: dict) -> dict:
 
 def _load_model(root: Path, run: TrainingRun, digest: str, *,
                 require_exact_parameters: bool = False, generator: torch.Generator | None = None) -> RuFLEXModel:
+    if not _legacy_gaussian_checkpoint(run):
+        from ruflex.application.native_edit_checkpoint import OVERLAY_MEDIA_TYPE
+        record = ArtifactRecord.model_validate_json(ArtifactStore(root)._record(digest).read_bytes())
+        if record.media_type == OVERLAY_MEDIA_TYPE or record.producer == {
+                'component': 'ruflex.studio.native_parameter_edit', 'version': '2'}:
+            from ruflex.application.native_parameter_commit import restore_overlay
+            return restore_overlay(root, run, digest, generator=generator)
     if run.model_kind == 'deep_fuzzy_feature_learning':
         from hashlib import sha256
         from ruflex.models.deep_fuzzy_feature_learning.model import DeepFuzzyFeatureLearningModel
@@ -541,7 +551,7 @@ def predict_expert_matrix(
     ], dtype=np.float64))
     if not np.isfinite(matrix).all() or (np.abs(matrix) > np.finfo(np.float32).max).any():
         raise ValueError("The normalized input is outside the supported numeric range.")
-    if not _manual_edit_supported(run):
+    if not _legacy_gaussian_checkpoint(run):
         # The original adapter is bound to the original trained_config. Use the
         # verified selected revision directly rather than pretending it is that run.
         model = _load_empty_bounds_model(root, run, digest)
@@ -607,7 +617,7 @@ def fine_tune_expert(
     split = original_numeric_split(root, run, split_identity)
     store = ArtifactStore(root)
 
-    extended = not _manual_edit_supported(run)
+    extended = not _legacy_gaussian_checkpoint(run)
     exact_parent = extended or schema_version == 2 or (revision is not None and revision.schema_version == 3)
     model = (_load_empty_bounds_model(root, run, input_sha) if exact_parent
              else _load_model(root, run, input_sha))
